@@ -64,7 +64,7 @@ run = [
 ]
 
 [tasks.check]
-description = "Everything CI runs"
+description = "Full run of every project"
 depends = ["lint", "format:check", "typecheck", "test", "license"]
 
 [tasks."test:api"]
