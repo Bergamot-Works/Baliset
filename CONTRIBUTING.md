@@ -13,7 +13,9 @@ CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull reques
 Nx Cloud is optional. Builds, tests and CI work without it; never required of contributors.
 Cache only build/test artifacts there (no event data, no secrets).
 
-Dependencies must be Apache-2.0 compatible (no AGPL, SSPL, commercial-only): `mise run license`.
+Dependencies must be Apache-2.0 compatible (no AGPL, SSPL, commercial-only): `mise run license` fails CI on AGPL, SSPL, BUSL, Elastic, Commons Clause and GPL. An exception needs an ADR plus a `name@version` line in `license-allowlist.txt`.
+
+Module boundaries are enforced by Nx tags in lint (`type:app|package|contract|plugin`): plugins may import only `plugin-sdk` and `schema`, apps never import apps. `plugins/rbac/src/boundaries.test.ts` proves violations fail.
 
 Participation is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report vulnerabilities per [SECURITY.md](SECURITY.md).
 

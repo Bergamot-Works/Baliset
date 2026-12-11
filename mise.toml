@@ -53,7 +53,7 @@ run = "pnpm exec nx run-many -t typecheck"
 
 [tasks.license]
 description = "Fail on incompatible dependency licenses"
-run = "pnpm exec license-checker-rseidelsohn --summary --excludePrivatePackages --failOn \"AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;GPL-2.0;GPL-3.0\""
+run = "pnpm exec license-checker-rseidelsohn --summary --excludePrivatePackages --failOn \"AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-3.0\" --excludePackages \"$(paste -sd ';' license-allowlist.txt)\""
 
 [tasks."check:affected"]
 description = "What CI runs: affected projects, root-file formatting, licenses"
