@@ -3,12 +3,12 @@
 ```sh
 mise install   # node + pnpm
 mise run setup
-mise run check # everything CI runs; `mise tasks` lists the rest
+mise run check # full run of every project; CI runs `mise run check:affected`; `mise tasks` lists the rest
 ```
 
 Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
-CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull requests and the merge queue: `nx affected` for lint, format, typecheck and test, then root-file formatting and the license check. The workflow has read-only `contents` permission. `main` is protected by the "Protect Main" ruleset, which must list `check` as a required status check.
+CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull requests and the merge queue: `nx affected` for lint, format, typecheck and test, then root-file formatting and the license check (`mise run check:affected`). The workflow has read-only `contents` permission. `main` is protected by the "Protect Main" ruleset, which must list `check` as a required status check.
 
 Nx Cloud is optional. Builds, tests and CI work without it; never required of contributors.
 Cache only build/test artifacts there (no event data, no secrets).

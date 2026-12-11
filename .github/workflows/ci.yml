@@ -1,6 +1,9 @@
 name: ci
 on:
+  push:
+    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   merge_group:
 
 permissions:
@@ -17,7 +20,7 @@ jobs:
     env:
       # CI never needs Nx Cloud; the cache is optional.
       NX_NO_CLOUD: "true"
-      NX_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      NX_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       NX_HEAD: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
@@ -26,6 +29,4 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5
       - run: mise run setup
-      - run: pnpm exec nx affected -t lint format typecheck test
-      - run: pnpm exec prettier --check "*.{json,mjs,md,yml}" .github docs
-      - run: mise run license
+      - run: mise run check:affected
