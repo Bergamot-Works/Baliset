@@ -1,0 +1,12 @@
+name: Story
+description: A scoped piece of work
+labels: [type:story]
+body:
+  - type: textarea
+    id: context
+    attributes: { label: Context }
+    validations: { required: true }
+  - type: textarea
+    id: criteria
+    attributes: { label: Acceptance criteria, value: "- [ ] " }
+    validations: { required: true }
