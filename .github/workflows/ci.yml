@@ -1,17 +1,31 @@
 name: ci
 on:
-  push:
-    branches: [main]
   pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
-      # Optional remote cache; absent on forks, CI still passes.
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+      # CI never needs Nx Cloud; the cache is optional.
+      NX_NO_CLOUD: "true"
+      NX_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      NX_HEAD: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: jdx/mise-action@v5
       - run: mise run setup
-      - run: mise run check
+      - run: pnpm exec nx affected -t lint format typecheck test
+      - run: pnpm exec prettier --check "*.{json,mjs,md,yml}" .github docs
+      - run: mise run license
