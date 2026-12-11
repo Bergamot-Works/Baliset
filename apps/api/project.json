@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "lint": {},
+    "format": {},
+    "typecheck": {},
+    "test": {},
+    "test:e2e": {}
+  }
+}
