@@ -1,0 +1,11 @@
+name: ADR proposal
+description: A decision that needs recording
+labels: [type:adr]
+body:
+  - type: textarea
+    id: context
+    attributes: { label: Context and options considered }
+    validations: { required: true }
+  - type: textarea
+    id: recommendation
+    attributes: { label: Recommendation }

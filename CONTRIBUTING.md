@@ -12,4 +12,9 @@ Nx Cloud is optional. Builds, tests and CI work without it; never required of co
 Cache only build/test artifacts there (no event data, no secrets).
 
 Dependencies must be Apache-2.0 compatible (no AGPL, SSPL, commercial-only): `mise run license`.
-Decisions go in `docs/adr/`.
+
+Participation is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report vulnerabilities per [SECURITY.md](SECURITY.md).
+
+## ADRs
+
+Copy `docs/adr/0000-template.md` to `NNNN-title.md`, using the number after the highest existing ADR (skip 0001-0003 while they are reserved, see ADR 0004), and fill it in. Items in the Decided section of `docs/handoff.md` are fixed: open an ADR proposal issue and discuss before changing them.
