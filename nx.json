@@ -1,10 +1,25 @@
 {
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "namedInputs": {
+    "sharedGlobals": [
+      "{workspaceRoot}/eslint.config.mjs",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/tsconfig.json",
+      "{workspaceRoot}/.prettierrc.json",
+      "{workspaceRoot}/.prettierignore",
+      "{workspaceRoot}/mise.toml"
+    ],
+    "default": ["{projectRoot}/**/*", "sharedGlobals"]
+  },
   "targetDefaults": {
     "lint": {
       "executor": "nx:run-commands",
       "cache": true,
-      "options": { "command": "eslint {projectRoot}", "cwd": "{workspaceRoot}" }
+      "options": {
+        "command": "eslint {projectRoot}",
+        "cwd": "{workspaceRoot}"
+      },
+      "inputs": ["default", "^default"]
     },
     "format": {
       "executor": "nx:run-commands",
@@ -12,7 +27,8 @@
       "options": {
         "command": "prettier --check {projectRoot}",
         "cwd": "{workspaceRoot}"
-      }
+      },
+      "inputs": ["default", "^default"]
     },
     "typecheck": {
       "executor": "nx:run-commands",
@@ -20,7 +36,8 @@
       "options": {
         "command": "tsc --noEmit -p {projectRoot}",
         "cwd": "{workspaceRoot}"
-      }
+      },
+      "inputs": ["default", "^default"]
     },
     "test": {
       "executor": "nx:run-commands",
@@ -28,7 +45,8 @@
       "options": {
         "command": "vitest run --passWithNoTests --exclude \"**/node_modules/**\" --exclude \"**/*.e2e.test.ts\" --root {projectRoot}",
         "cwd": "{workspaceRoot}"
-      }
+      },
+      "inputs": ["default", "^default"]
     },
     "test:e2e": {
       "executor": "nx:run-commands",

@@ -3,7 +3,7 @@ node = "26"
 pnpm = "12.29.0"
 
 [env]
-NX_NO_CLOUD = "true" # opt out locally; CI sets NX_CLOUD_ACCESS_TOKEN
+NX_NO_CLOUD = "true" # opt out locally; CI also sets it
 
 # All scripts live here, never in package.json. Per-project targets are defined
 # in nx.json (targetDefaults) and run through Nx; local binaries via `pnpm exec`.
@@ -55,8 +55,16 @@ run = "pnpm exec nx run-many -t typecheck"
 description = "Fail on incompatible dependency licenses"
 run = "pnpm exec license-checker-rseidelsohn --summary --excludePrivatePackages --failOn \"AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;GPL-2.0;GPL-3.0\""
 
+[tasks."check:affected"]
+description = "What CI runs: affected projects, root-file formatting, licenses"
+run = [
+  "pnpm exec nx affected -t lint format typecheck test",
+  "pnpm exec prettier --check \"*.{json,mjs,md,yml}\" .github docs",
+  "mise run license",
+]
+
 [tasks.check]
-description = "Everything CI runs"
+description = "Full run of every project"
 depends = ["lint", "format:check", "typecheck", "test", "license"]
 
 [tasks."test:api"]
