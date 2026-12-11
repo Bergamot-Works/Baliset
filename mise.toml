@@ -1,0 +1,128 @@
+[tools]
+node = "26"
+pnpm = "12.29.0"
+
+[env]
+NX_NO_CLOUD = "true" # opt out locally; CI sets NX_CLOUD_ACCESS_TOKEN
+
+# All scripts live here, never in package.json. Per-project targets are defined
+# in nx.json (targetDefaults) and run through Nx; local binaries via `pnpm exec`.
+
+[tasks.install]
+description = "Install dependencies"
+run = "pnpm install"
+
+[tasks.setup]
+description = "First-time setup"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.clean]
+description = "Remove build output and Nx cache"
+run = "rm -rf .nx dist coverage && pnpm exec nx reset"
+
+[tasks.test]
+description = "Unit tests, all projects"
+run = "pnpm exec nx run-many -t test"
+
+[tasks."test:e2e"]
+description = "E2E tests, all projects that have them"
+run = "pnpm exec nx run-many -t test:e2e"
+
+[tasks.lint]
+description = "Lint all projects"
+run = "pnpm exec nx run-many -t lint"
+
+[tasks."lint:fix"]
+description = "Lint everything, autofix (includes import sorting)"
+run = "pnpm exec nx show projects > /dev/null && pnpm exec eslint . --fix"
+
+[tasks.format]
+description = "Format everything with Prettier"
+run = "pnpm exec prettier --write ."
+
+[tasks."format:check"]
+description = "Check formatting: projects through Nx, then root files and docs"
+run = [
+  "pnpm exec nx run-many -t format",
+  "pnpm exec prettier --check \"*.{json,mjs,md,yml}\" .github docs",
+]
+
+[tasks.typecheck]
+description = "Typecheck all projects"
+run = "pnpm exec nx run-many -t typecheck"
+
+[tasks.license]
+description = "Fail on incompatible dependency licenses"
+run = "pnpm exec license-checker-rseidelsohn --summary --excludePrivatePackages --failOn \"AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;GPL-2.0;GPL-3.0\""
+
+[tasks.check]
+description = "Everything CI runs"
+depends = ["lint", "format:check", "typecheck", "test", "license"]
+
+[tasks."test:api"]
+description = "test: api"
+run = "pnpm exec nx run @baliset/api:test"
+
+[tasks."lint:api"]
+description = "lint: api"
+run = "pnpm exec nx run @baliset/api:lint"
+
+[tasks."typecheck:api"]
+description = "typecheck: api"
+run = "pnpm exec nx run @baliset/api:typecheck"
+
+[tasks."test:ingest"]
+description = "test: ingest"
+run = "pnpm exec nx run @baliset/ingest:test"
+
+[tasks."lint:ingest"]
+description = "lint: ingest"
+run = "pnpm exec nx run @baliset/ingest:lint"
+
+[tasks."typecheck:ingest"]
+description = "typecheck: ingest"
+run = "pnpm exec nx run @baliset/ingest:typecheck"
+
+[tasks."test:web"]
+description = "test: web"
+run = "pnpm exec nx run @baliset/web:test"
+
+[tasks."lint:web"]
+description = "lint: web"
+run = "pnpm exec nx run @baliset/web:lint"
+
+[tasks."typecheck:web"]
+description = "typecheck: web"
+run = "pnpm exec nx run @baliset/web:typecheck"
+
+[tasks."test:api:e2e"]
+description = "E2E tests: api"
+run = "pnpm exec nx run @baliset/api:test:e2e"
+
+[tasks."test:ingest:e2e"]
+description = "E2E tests: ingest"
+run = "pnpm exec nx run @baliset/ingest:test:e2e"
+
+[tasks."test:apps"]
+description = "test: all apps"
+run = "pnpm exec nx run-many -t test --projects='tag:type:app'"
+
+[tasks."lint:apps"]
+description = "lint: all apps"
+run = "pnpm exec nx run-many -t lint --projects='tag:type:app'"
+
+[tasks."test:packages"]
+description = "test: all packages"
+run = "pnpm exec nx run-many -t test --projects='tag:type:package,tag:type:contract'"
+
+[tasks."lint:packages"]
+description = "lint: all packages"
+run = "pnpm exec nx run-many -t lint --projects='tag:type:package,tag:type:contract'"
+
+[tasks."test:plugins"]
+description = "test: all plugins"
+run = "pnpm exec nx run-many -t test --projects='tag:type:plugin'"
+
+[tasks."lint:plugins"]
+description = "lint: all plugins"
+run = "pnpm exec nx run-many -t lint --projects='tag:type:plugin'"

@@ -1,0 +1,42 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "targetDefaults": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": { "command": "eslint {projectRoot}", "cwd": "{workspaceRoot}" }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "prettier --check {projectRoot}",
+        "cwd": "{workspaceRoot}"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "tsc --noEmit -p {projectRoot}",
+        "cwd": "{workspaceRoot}"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "vitest run --passWithNoTests --exclude \"**/node_modules/**\" --exclude \"**/*.e2e.test.ts\" --root {projectRoot}",
+        "cwd": "{workspaceRoot}"
+      }
+    },
+    "test:e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "vitest run --passWithNoTests --exclude \"**/node_modules/**\" --root {projectRoot} e2e.test",
+        "cwd": "{workspaceRoot}"
+      }
+    }
+  }
+}
