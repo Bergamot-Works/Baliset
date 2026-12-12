@@ -1,13 +1,16 @@
 # Baliset
 
 Open-source, privacy-first behavioral product analytics. Apache 2.0.
-Read docs/charter.md, docs/handoff.md and docs/adr/ before changing architecture.
+Read docs/charter.md, docs/handoff.md, docs/plan.md and docs/adr/ before changing architecture.
 
 ## Stack
 
 TypeScript monorepo (pnpm + Nx; Nx Cloud caching is optional, builds must work without it). NestJS (Fastify) API, separate lean
 ingest service, React SPA with the TanStack suite (no TanStack Start). Postgres (system data) and
 ClickHouse (events), both behind abstractions.
+UI: React Aria Components wrapped in our own components (packages/ui), plain CSS with design tokens
+(tokens.css) and CSS Modules. No Tailwind, no styled component kit. Visual design: docs/design/handoff.md.
+Order of work: docs/plan.md.
 
 ## Rules
 
@@ -18,6 +21,8 @@ ClickHouse (events), both behind abstractions.
 - Auth, SSO, SCIM, RBAC are first-party plugins using the public plugin contract.
 - Abstraction boundary for analytics storage is the report spec, not raw SQL.
 - Do not resolve open questions silently; recommend and ask.
+- UI: logical CSS properties only (RTL), every string through i18n, every screen has loading/empty/error states,
+  charts never rely on colour alone and always offer a data table.
 - Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
 ## Commands
