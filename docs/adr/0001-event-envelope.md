@@ -35,6 +35,8 @@ Two shapes, both in `packages/schema` as Zod schemas with exported JSON Schema.
 | `received_at`  | RFC 3339 UTC string        | Server clock                                                                                     |
 | `plan_version` | positive integer or `null` | Plan version the event was validated against; `null` when the event name is unplanned (ADR-0002) |
 
+Timestamps (`timestamp`, `received_at`) must have exactly millisecond precision (`2026-12-12T10:00:00.123Z`). A `__proto__` key anywhere in `properties` or `user_properties` is rejected rather than silently dropped.
+
 Limits (enforced by ingest): `properties`, `user_properties` and `groups` at most 100 keys each, nested depth at most 5, one event at most 32 KiB serialized. IP address and user agent are not envelope fields; their handling is a separate privacy decision, not made here.
 
 ## Alternatives

@@ -57,6 +57,30 @@ describe("EventInput", () => {
     expect(r.success).toBe(false)
   })
 
+  it.each([
+    "2026-12-12T10:00:00Z",
+    "2026-12-12T10:00:00.1Z",
+    "2026-12-12T10:00:00.123456Z",
+  ])("rejects timestamp %s that is not millisecond precision", (timestamp) => {
+    expect(EventInput.safeParse({ ...valid, timestamp }).success).toBe(false)
+  })
+
+  it("rejects received_at without millisecond precision", () => {
+    expect(
+      StoredEvent.safeParse({ ...stored, received_at: "2026-12-12T10:00:01Z" })
+        .success,
+    ).toBe(false)
+  })
+
+  it.each([
+    ["properties", '{"__proto__":{"a":1},"x":1}'],
+    ["user_properties", '{"n":{"__proto__":2}}'],
+  ])('rejects a "__proto__" key in %s', (field, json) => {
+    const r = EventInput.safeParse({ ...valid, [field]: JSON.parse(json) })
+    expect(r.success).toBe(false)
+    expect(r.error?.issues[0]?.path).toEqual([field])
+  })
+
   it("rejects an unknown platform", () => {
     const context = { ...valid.context, platform: "tv" }
     expect(EventInput.safeParse({ ...valid, context }).success).toBe(false)
