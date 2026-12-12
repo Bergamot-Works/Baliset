@@ -19,7 +19,7 @@ const boundaries = [
 ]
 
 export default tseslint.config(
-  { ignores: ["**/dist", "**/coverage", "**/node_modules", ".nx"] },
+  { ignores: ["**/dist", "**/coverage", "**/node_modules", ".nx", ".agents"] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {

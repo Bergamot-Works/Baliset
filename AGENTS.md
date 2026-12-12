@@ -26,6 +26,13 @@ Work is tracked in GitHub issues; follow epic and milestone order.
   charts never rely on colour alone and always offer a data table.
 - Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
+## Agent skills
+
+- Skills live in `.agents/skills` (what `npx skills add -a codex` writes); `.claude/skills` is a symlink to it. Pins are in `skills-lock.json`.
+- Official skills first. A community skill needs its `SKILL.md` read first and the reason recorded in the pull request.
+- When adding a library, check for an official agent skill and record the result in the pull request.
+- Skills are excluded from Prettier and ESLint; review any file an installer edits.
+
 ## Commands
 
 - tasks: `mise tasks` (e.g. `mise run test:api`, `test:api:e2e`, `lint:fix`, `check`); pnpm and node pinned in mise.toml
