@@ -7,3 +7,8 @@ coverage
 !.env.example
 .DS_Store
 .claude/settings.local.json
+
+# Zod skill: Zod 3 files and CI harness are pruned; keep them out of git if `skills update` restores them
+.agents/skills/zod/v3/
+.agents/skills/zod/.github/
+.agents/skills/zod/evals/

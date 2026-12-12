@@ -32,7 +32,7 @@ Work is tracked in GitHub issues; follow epic and milestone order.
 - Official skills first. A community skill needs its `SKILL.md` read first and the reason recorded in the pull request.
 - When adding a library, check for an official agent skill and record the result in the pull request.
 - Skills are excluded from Prettier and ESLint; review any file an installer edits.
-- The Zod skill is pruned of its Zod 3 files and CI harness (Zod 4 only); `computedHash` in `skills-lock.json` was recomputed after pruning, so `skills update` will restore them.
+- The Zod skill is pruned of its Zod 3 files and CI harness (Zod 4 only); `computedHash` in `skills-lock.json` was recomputed after pruning, and those paths are git-ignored, so a `skills update` that restores them on disk does not re-add them to git.
 
 ## Commands
 
