@@ -1,6 +1,6 @@
 # 0002. Tracking plan model and enforcement modes
 
-Status: proposed · Date: 2026-12-12
+Status: accepted · Date: 2026-12-12
 
 ## Context
 
@@ -22,7 +22,7 @@ Developers must be able to send events without registering them first. The track
 
 **Project strict mode.** A project setting `unplanned_mode`: `allow` (default), `reject` or `quarantine`. It applies only to unplanned events.
 
-**Violations.** Counted as a rollup keyed by `(project_id, day, event_name, plan_version, rule)` with a `count`. Rules: `unplanned_event`, `missing_required`, `wrong_type`, `invalid_enum`. The shape is defined in `packages/schema`; physical storage is decided with the event store design (proposal: a ClickHouse summing table fed in batches by ingest, so the hot path never updates Postgres rows).
+**Violations.** Counted as a rollup keyed by `(project_id, day, event_name, plan_version, rule)` with a `count`. Rules: `unplanned_event`, `missing_required`, `wrong_type`, `invalid_enum`. The shape is defined in `packages/schema`; physical storage is decided with the event store design (decision: a ClickHouse summing table fed in batches by ingest, so the hot path never updates Postgres rows).
 
 **Manifest.** A versioned projection of one plan snapshot for build-time use: `manifest_version` (1), `plan_version`, and `events` with each event's `name`, `description` and `properties`. It omits `mode`, publisher and notes. SDK codegen reads it to emit typed helpers. An SDK `strict` option (off by default) checks `track()` calls against the manifest and throws on an unknown event or a property mismatch. This is a developer guard, not a security boundary; the server (strict mode and per-event modes) stays authoritative.
 
@@ -39,9 +39,9 @@ Developers must be able to send events without registering them first. The track
 - Ingest caches one snapshot and the `unplanned_mode` per project.
 - Quarantine needs a holding table and a release path in the event store and the UI.
 
-## Open questions
+## Resolved questions
 
-- Unlisted properties on planned events: allowed (proposed) or optionally rejected per event?
-- Violation storage: ClickHouse summing table (proposed) or Postgres counters?
-- Should `reject` in a batch fail the whole request or only that event? Proposal: per-event, with a partial-success response.
-- Retention of quarantined events before auto-discard.
+- Properties not listed on a planned event are allowed and are not violations.
+- Violation counts live in a ClickHouse summing table fed in batches by ingest.
+- `reject` applies per event within a batch; the response reports partial success.
+- Quarantined events are auto-discarded after 30 days unless released.
