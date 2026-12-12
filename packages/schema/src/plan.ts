@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 export const name = z.string().min(1).max(200)
+const text = z.string().max(2000)
 
 const Scalar = z.enum(["string", "number", "integer", "boolean", "datetime"])
 
@@ -9,7 +10,7 @@ export const unique = (names: string[]) => new Set(names).size === names.length
 const shape = {
   name,
   required: z.boolean(),
-  description: z.string().optional(),
+  description: text.optional(),
 }
 
 export const PlanProperty = z.discriminatedUnion("type", [
@@ -21,7 +22,7 @@ export const PlanProperty = z.discriminatedUnion("type", [
     ...shape,
     type: z.literal("enum"),
     values: z
-      .array(z.string().min(1))
+      .array(name)
       .min(1)
       .refine(unique, { error: "Duplicate enum value" }),
   }),
@@ -34,7 +35,7 @@ export type EnforcementMode = z.infer<typeof EnforcementMode>
 
 export const PlannedEvent = z.strictObject({
   name,
-  description: z.string().optional(),
+  description: text.optional(),
   mode: EnforcementMode,
   properties: z
     .array(PlanProperty)
@@ -48,8 +49,8 @@ export type PlannedEvent = z.infer<typeof PlannedEvent>
 export const PlanSnapshot = z.strictObject({
   version: z.number().int().positive(),
   published_at: z.iso.datetime(),
-  published_by: z.string().min(1),
-  note: z.string().optional(),
+  published_by: name,
+  note: text.optional(),
   events: z.array(PlannedEvent).refine((e) => unique(e.map((x) => x.name)), {
     error: "Duplicate event name",
   }),
@@ -68,8 +69,8 @@ export const ObservedEvent = z
   .strictObject({
     project_id: z.uuid(),
     event_name: name,
-    first_seen: z.iso.datetime(),
-    last_seen: z.iso.datetime(),
+    first_seen: z.iso.datetime({ precision: 3 }),
+    last_seen: z.iso.datetime({ precision: 3 }),
     properties: z.record(
       name,
       z.enum([...Scalar.options, "object", "enum", "array"]),

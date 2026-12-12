@@ -38,4 +38,10 @@ describe("jsonSchemas", () => {
     }
     expect(events.items.required).not.toContain("properties")
   })
+
+  it("ProjectSettings leaves the defaulted unplanned_mode optional", () => {
+    expect(jsonSchemas.ProjectSettings.required ?? []).not.toContain(
+      "unplanned_mode",
+    )
+  })
 })

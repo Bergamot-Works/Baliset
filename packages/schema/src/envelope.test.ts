@@ -81,6 +81,48 @@ describe("EventInput", () => {
     expect(r.error?.issues[0]?.path).toEqual([field])
   })
 
+  it('rejects a "__proto__" key in groups', () => {
+    const r = EventInput.safeParse({
+      ...valid,
+      groups: JSON.parse('{"__proto__":"x","a":"b"}'),
+    })
+    expect(r.success).toBe(false)
+    expect(r.error?.issues[0]?.path).toEqual(["groups"])
+  })
+
+  it("rejects 200000 top-level property keys before parsing them", () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 200_000 }, (_, i) => [`k${i}`, 1]),
+    )
+    const r = EventInput.safeParse({ ...valid, properties })
+    expect(r.error?.issues[0]?.message).toBe("At most 100 keys")
+    expect(r.error?.issues[0]?.path).toEqual(["properties"])
+  })
+
+  it.each(["en", "pt-BR", "zh-Hant-TW"])("accepts locale %s", (locale) => {
+    const context = { ...valid.context, locale }
+    expect(EventInput.safeParse({ ...valid, context }).success).toBe(true)
+  })
+
+  it.each(["not a locale", "e", "x".repeat(300)])(
+    "rejects locale %#",
+    (locale) => {
+      const context = { ...valid.context, locale }
+      expect(EventInput.safeParse({ ...valid, context }).success).toBe(false)
+    },
+  )
+
+  it("rejects over-long app_version, sdk name and group id", () => {
+    const long = "x".repeat(201)
+    const ctx = (c: object) => ({ ...valid.context, ...c })
+    for (const bad of [
+      { ...valid, context: ctx({ app_version: long }) },
+      { ...valid, context: ctx({ sdk: { name: long, version: "1" } }) },
+      { ...valid, groups: { account: long } },
+    ])
+      expect(EventInput.safeParse(bad).success).toBe(false)
+  })
+
   it("rejects an unknown platform", () => {
     const context = { ...valid.context, platform: "tv" }
     expect(EventInput.safeParse({ ...valid, context }).success).toBe(false)

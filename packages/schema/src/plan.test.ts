@@ -13,7 +13,7 @@ const prop = { name: "plan", required: true }
 const event = { name: "signed_up", mode: "warn" as const }
 const snapshot = {
   version: 1,
-  published_at: "2026-12-12T10:00:00Z",
+  published_at: "2026-12-12T10:00:00.000Z",
   published_by: "user-1",
   events: [event],
 }
@@ -192,8 +192,8 @@ describe("ObservedEvent", () => {
   const observed = {
     project_id: projectId,
     event_name: "signed_up",
-    first_seen: "2026-12-12T10:00:00Z",
-    last_seen: "2026-12-12T11:00:00Z",
+    first_seen: "2026-12-12T10:00:00.000Z",
+    last_seen: "2026-12-12T11:00:00.000Z",
     properties: { plan: "string", seats: "integer" },
   }
 
@@ -204,9 +204,18 @@ describe("ObservedEvent", () => {
   it("rejects first_seen after last_seen with path last_seen", () => {
     const r = ObservedEvent.safeParse({
       ...observed,
-      first_seen: "2026-12-12T12:00:00Z",
+      first_seen: "2026-12-12T12:00:00.000Z",
     })
     expect(r.error?.issues[0]?.path).toEqual(["last_seen"])
+  })
+
+  it("rejects first_seen without millisecond precision", () => {
+    expect(
+      ObservedEvent.safeParse({
+        ...observed,
+        first_seen: "2026-12-12T10:00:00Z",
+      }).success,
+    ).toBe(false)
   })
 
   it.each(["", "x".repeat(201)])("rejects property key %#", (key) => {
@@ -220,6 +229,28 @@ describe("ObservedEvent", () => {
     expect(
       ObservedEvent.safeParse({ ...observed, properties: { plan: "uuid" } })
         .success,
+    ).toBe(false)
+  })
+})
+
+describe("free-text bounds", () => {
+  it("rejects an over-long description, note and published_by", () => {
+    expect(
+      PlannedEvent.safeParse({ ...event, description: "x".repeat(2001) })
+        .success,
+    ).toBe(false)
+    expect(
+      PlanSnapshot.safeParse({ ...snapshot, note: "x".repeat(2001) }).success,
+    ).toBe(false)
+    expect(
+      PlanSnapshot.safeParse({ ...snapshot, published_by: "x".repeat(201) })
+        .success,
+    ).toBe(false)
+  })
+
+  it("rejects over-long enum values", () => {
+    expect(
+      propertyType({ type: "enum", values: ["x".repeat(201)] }).success,
     ).toBe(false)
   })
 })
