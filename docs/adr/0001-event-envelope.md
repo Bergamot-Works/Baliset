@@ -1,0 +1,56 @@
+# 0001. Event envelope
+
+Status: proposed · Date: 2026-12-12 · Issue: #14
+
+## Context
+
+The envelope is the contract between SDKs, ingest, storage and the UI. Identity semantics (merges, anonymous to known) belong to ADR-0003; this ADR only fixes the fields. Events need no pre-registration (ADR-0002), so the envelope must be valid for any event name.
+
+## Decision
+
+Two shapes, both in `packages/schema` as Zod schemas with exported JSON Schema.
+
+**`EventInput`** (what an SDK sends in a batch):
+
+| Field             | Type                                       | Notes                                                                                                                                                                            |
+| ----------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event_id`        | UUIDv7 string                              | Client-generated. Idempotency and dedupe key with `project_id`                                                                                                                   |
+| `event_name`      | string, 1–200 chars                        | No pre-registration needed                                                                                                                                                       |
+| `timestamp`       | RFC 3339 UTC string                        | Client clock, millisecond precision                                                                                                                                              |
+| `distinct_id`     | string, 1–200 chars                        | Opaque to the envelope; resolution is ADR-0003                                                                                                                                   |
+| `anonymous_id`    | string, 1–200 chars, optional              |                                                                                                                                                                                  |
+| `session_id`      | string, 1–200 chars, optional              |                                                                                                                                                                                  |
+| `properties`      | object of JSON values                      | Typed per tracking plan when the event is planned                                                                                                                                |
+| `user_properties` | object of JSON values, optional            |                                                                                                                                                                                  |
+| `groups`          | record of group type to group id, optional | Account-level ids                                                                                                                                                                |
+| `context`         | object                                     | `sdk {name, version}`, `platform` (`web`, `ios`, `android`, `server`, `other`), `app_version`, `os {name, version}`, `locale` (BCP 47); all optional except `sdk` and `platform` |
+
+`project_id` is **not** in the input. Ingest derives it from the project API key so a client cannot write into another project.
+
+**`StoredEvent`** is `EventInput` plus fields ingest sets:
+
+| Field          | Type                       | Notes                                                                                            |
+| -------------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `project_id`   | UUID                       | From the API key                                                                                 |
+| `received_at`  | RFC 3339 UTC string        | Server clock                                                                                     |
+| `plan_version` | positive integer or `null` | Plan version the event was validated against; `null` when the event name is unplanned (ADR-0002) |
+
+Limits (proposed, enforced by ingest): `properties`, `user_properties` and `groups` at most 100 keys each, nested depth at most 5, one event at most 32 KiB serialized. IP address and user agent are not envelope fields; their handling is a privacy decision for Phase 6.
+
+## Alternatives
+
+- `project_id` in the body: rejected, spoofable and redundant with the key.
+- Server-assigned `event_id`: rejected, breaks idempotent retries from offline queues.
+- Flat context fields: rejected, grouping keeps the top level stable as context grows.
+
+## Consequences
+
+- Retries from mobile offline queues are safe: same `event_id`, same row.
+- Adding a context field is backwards compatible; changing a required field is a breaking change needing a new ADR.
+- Storage (#17) keys dedupe on `(project_id, event_id)`.
+
+## Open questions
+
+- Clock skew: trust client `timestamp`, or clamp against `received_at` beyond a threshold? Proposal: keep both, clamp nothing, let reports choose.
+- Are the proposed limits right? Proposal: ship them as defaults, make them configurable later.
+- Batch envelope (a `sent_at` for skew correction) is left to #23.

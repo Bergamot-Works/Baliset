@@ -8,5 +8,8 @@
     "tags": [
       "type:contract"
     ]
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
