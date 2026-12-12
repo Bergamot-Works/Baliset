@@ -22,7 +22,7 @@ Developers must be able to send events without registering them first. The track
 
 **Project strict mode.** A project setting `unplanned_mode`: `allow` (default), `reject` or `quarantine`. It applies only to unplanned events.
 
-**Violations.** Counted as a rollup keyed by `(project_id, day, event_name, plan_version, rule)` with a `count`. Rules: `unplanned_event`, `missing_required`, `wrong_type`, `invalid_enum`. The shape is defined in `packages/schema`; physical storage is decided with the event store design (decision: a ClickHouse summing table fed in batches by ingest, so the hot path never updates Postgres rows).
+**Violations.** Counted as a rollup keyed by `(project_id, day, event_name, plan_version, rule)` with a `count`. Rules: `unplanned_event`, `missing_required`, `wrong_type`, `invalid_enum`. The shape is defined in `packages/schema`; physical storage is a ClickHouse summing table fed in batches by ingest, so the hot path never updates Postgres rows.
 
 **Manifest.** A versioned projection of one plan snapshot for build-time use: `manifest_version` (1), `plan_version`, and `events` with each event's `name`, `description` and `properties`. It omits `mode`, publisher and notes. SDK codegen reads it to emit typed helpers. An SDK `strict` option (off by default) checks `track()` calls against the manifest and throws on an unknown event or a property mismatch. This is a developer guard, not a security boundary; the server (strict mode and per-event modes) stays authoritative.
 
