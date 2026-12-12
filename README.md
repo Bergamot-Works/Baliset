@@ -30,13 +30,13 @@ TypeScript throughout: NestJS (Fastify) API, a separate lean ingest service, a R
 
 ## Repository layout
 
-| Path        | Contents                                                                  |
-| ----------- | ------------------------------------------------------------------------- |
-| `apps/`     | `api`, `ingest`, `web`                                                    |
-| `packages/` | `schema`, `report-spec`, `plugin-sdk`, `sdk-web`, `db`                    |
-| `plugins/`  | first-party auth plugins: password, OIDC, SAML, OAuth2, SCIM, RBAC        |
-| `docs/`     | [charter](docs/charter.md), [handoff](docs/handoff.md), [ADRs](docs/adr/) |
-| `deploy/`   | Compose stack for local development and self-hosting                      |
+| Path        | Contents                                                           |
+| ----------- | ------------------------------------------------------------------ |
+| `apps/`     | `api`, `ingest`, `web`                                             |
+| `packages/` | `schema`, `report-spec`, `plugin-sdk`, `sdk-web`, `db`             |
+| `plugins/`  | first-party auth plugins: password, OIDC, SAML, OAuth2, SCIM, RBAC |
+| `docs/`     | [ADRs](docs/adr/)                                                  |
+| `deploy/`   | Compose stack for local development and self-hosting               |
 
 Plugins may import only `plugin-sdk` and `schema`; Nx module-boundary lint rules enforce it.
 

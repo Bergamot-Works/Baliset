@@ -4,7 +4,7 @@ Status: accepted · Date: 2026-12-10 · Issue: #8
 
 ## Context
 
-Issue #8 scaffolds the monorepo. The proposed layout and tooling in `docs/handoff.md` were a starting point; changes must be recorded here. (0001–0003 are reserved for the event envelope, tracking plan and tenancy ADRs.)
+Issue #8 scaffolds the monorepo. The proposed layout and tooling were a starting point; changes must be recorded here. (0001–0003 are reserved for the event envelope, tracking plan and tenancy ADRs.)
 
 ## Decision
 

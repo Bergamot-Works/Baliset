@@ -21,4 +21,4 @@ Participation is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report vu
 
 ## ADRs
 
-Copy `docs/adr/0000-template.md` to `NNNN-title.md`, using the number after the highest existing ADR (skip 0001-0003 while they are reserved, see ADR 0004), and fill it in. Items in the Decided section of `docs/handoff.md` are fixed: open an ADR proposal issue and discuss before changing them.
+Copy `docs/adr/0000-template.md` to `NNNN-title.md`, using the number after the highest existing ADR (skip 0001-0003 while they are reserved, see ADR 0004), and fill it in. Decided architecture items (stack, storage, plugin model, UI approach) are fixed: open an ADR proposal issue and discuss before changing them.

@@ -1,7 +1,7 @@
 # Baliset
 
 Open-source, privacy-first behavioral product analytics. Apache 2.0.
-Read docs/charter.md, docs/handoff.md, docs/plan.md and docs/adr/ before changing architecture.
+Read docs/adr/ before changing architecture.
 
 ## Stack
 
@@ -9,12 +9,13 @@ TypeScript monorepo (pnpm + Nx; Nx Cloud caching is optional, builds must work w
 ingest service, React SPA with the TanStack suite (no TanStack Start). Postgres (system data) and
 ClickHouse (events), both behind abstractions.
 UI: React Aria Components wrapped in our own components (packages/ui), plain CSS with design tokens
-(tokens.css) and CSS Modules. No Tailwind, no styled component kit. Visual design: docs/design/handoff.md.
-Order of work: docs/plan.md.
+(tokens.css) and CSS Modules. No Tailwind, no styled component kit. Visual direction (Slate palette, Soft
+intensity, light and dark) comes from the maintainer's design hand-off, which lives outside this repository.
+Work is tracked in GitHub issues; follow epic and milestone order.
 
 ## Rules
 
-- Decided items in docs/handoff.md are fixed; ask before changing them.
+- Decided architecture items (stack, storage, plugin model, UI approach) are fixed; ask before changing them.
 - Record decisions as ADRs in docs/adr/.
 - No AGPL/SSPL/commercial-only dependencies. Check licenses before adding deps.
 - Out of scope: session replay, feature flags, A/B testing, billing.
