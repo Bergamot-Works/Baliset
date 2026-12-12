@@ -2,7 +2,7 @@ import { z } from "zod"
 
 import type { PlanSnapshot } from "./plan"
 
-import { name, PlanProperty } from "./plan"
+import { name, PlanProperty, unique } from "./plan"
 
 export const Manifest = z.strictObject({
   manifest_version: z.literal(1),
@@ -15,7 +15,7 @@ export const Manifest = z.strictObject({
         properties: z.array(PlanProperty),
       }),
     )
-    .refine((e) => new Set(e.map((x) => x.name)).size === e.length, {
+    .refine((e) => unique(e.map((x) => x.name)), {
       error: "Duplicate event name",
     }),
 })

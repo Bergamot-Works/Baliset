@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest"
 import {
   ObservedEvent,
   PlannedEvent,
+  PlanProperty,
   PlanSnapshot,
   ProjectSettings,
-  PropertyType,
   ViolationRollup,
 } from "./plan"
 
@@ -17,41 +17,34 @@ const snapshot = {
   published_by: "user-1",
   events: [event],
 }
+const propertyType = (t: object) => PlanProperty.safeParse({ ...prop, ...t })
 const projectId = "0198b3c2-5d4e-7a11-8c3d-2f6a9b1e4d70"
 
-describe("PropertyType", () => {
+describe("PlanProperty types", () => {
   it.each(["string", "number", "integer", "boolean", "datetime", "object"])(
     "accepts %s",
-    (type) => expect(PropertyType.safeParse({ type }).success).toBe(true),
+    (type) => expect(propertyType({ type }).success).toBe(true),
   )
 
   it("accepts enum with values and array of scalar", () => {
-    expect(
-      PropertyType.safeParse({ type: "enum", values: ["a"] }).success,
-    ).toBe(true)
-    expect(
-      PropertyType.safeParse({ type: "array", items: "integer" }).success,
-    ).toBe(true)
+    expect(propertyType({ type: "enum", values: ["a"] }).success).toBe(true)
+    expect(propertyType({ type: "array", items: "integer" }).success).toBe(true)
   })
 
   it("rejects empty enum values, bad items, unknown type", () => {
-    expect(PropertyType.safeParse({ type: "enum", values: [] }).success).toBe(
-      false,
-    )
-    expect(
-      PropertyType.safeParse({ type: "array", items: "object" }).success,
-    ).toBe(false)
-    expect(PropertyType.safeParse({ type: "uuid" }).success).toBe(false)
+    expect(propertyType({ type: "enum", values: [] }).success).toBe(false)
+    expect(propertyType({ type: "array", items: "object" }).success).toBe(false)
+    expect(propertyType({ type: "uuid" }).success).toBe(false)
   })
 })
 
 describe("enum values", () => {
   it.each([[[""]], [["a", "a"]]])("rejects %j", (values) => {
-    expect(PropertyType.safeParse({ type: "enum", values }).success).toBe(false)
+    expect(propertyType({ type: "enum", values }).success).toBe(false)
   })
 
   it("reports Duplicate enum value", () => {
-    const r = PropertyType.safeParse({ type: "enum", values: ["a", "a"] })
+    const r = propertyType({ type: "enum", values: ["a", "a"] })
     expect(r.error?.issues[0]?.message).toBe("Duplicate enum value")
   })
 })

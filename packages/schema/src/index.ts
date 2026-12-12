@@ -8,7 +8,6 @@ export {
   PlanSnapshot,
   PlannedEvent,
   ProjectSettings,
-  PropertyType,
   UnplannedMode,
   ViolationRollup,
   ViolationRule,

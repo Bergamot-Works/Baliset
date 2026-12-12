@@ -4,31 +4,29 @@ export const name = z.string().min(1).max(200)
 
 const Scalar = z.enum(["string", "number", "integer", "boolean", "datetime"])
 
-const unique = (names: string[]) => new Set(names).size === names.length
+export const unique = (names: string[]) => new Set(names).size === names.length
 
-// One discriminated union builder so PropertyType and PlanProperty share variants.
-const typed = <S extends z.ZodRawShape>(shape: S) =>
-  z.discriminatedUnion("type", [
-    z.strictObject({ ...shape, type: z.enum([...Scalar.options, "object"]) }),
-    z.strictObject({
-      ...shape,
-      type: z.literal("enum"),
-      values: z
-        .array(z.string().min(1))
-        .min(1)
-        .refine(unique, { error: "Duplicate enum value" }),
-    }),
-    z.strictObject({ ...shape, type: z.literal("array"), items: Scalar }),
-  ])
-
-export const PropertyType = typed({})
-export type PropertyType = z.infer<typeof PropertyType>
-
-export const PlanProperty = typed({
+const shape = {
   name,
   required: z.boolean(),
   description: z.string().optional(),
-})
+}
+
+export const PlanProperty = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...shape,
+    type: z.enum([...Scalar.options, "object"]),
+  }),
+  z.strictObject({
+    ...shape,
+    type: z.literal("enum"),
+    values: z
+      .array(z.string().min(1))
+      .min(1)
+      .refine(unique, { error: "Duplicate enum value" }),
+  }),
+  z.strictObject({ ...shape, type: z.literal("array"), items: Scalar }),
+])
 export type PlanProperty = z.infer<typeof PlanProperty>
 
 export const EnforcementMode = z.enum(["reject", "warn", "quarantine"])
