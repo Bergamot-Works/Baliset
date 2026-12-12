@@ -31,4 +31,11 @@ describe("jsonSchemas", () => {
   it("Manifest has no mode anywhere", () => {
     expect(JSON.stringify(jsonSchemas.Manifest)).not.toContain('"mode"')
   })
+
+  it("PlanSnapshot leaves event properties optional", () => {
+    const { events } = jsonSchemas.PlanSnapshot.properties as unknown as {
+      events: { items: { required: string[] } }
+    }
+    expect(events.items.required).not.toContain("properties")
+  })
 })

@@ -45,6 +45,17 @@ describe("PropertyType", () => {
   })
 })
 
+describe("enum values", () => {
+  it.each([[[""]], [["a", "a"]]])("rejects %j", (values) => {
+    expect(PropertyType.safeParse({ type: "enum", values }).success).toBe(false)
+  })
+
+  it("reports Duplicate enum value", () => {
+    const r = PropertyType.safeParse({ type: "enum", values: ["a", "a"] })
+    expect(r.error?.issues[0]?.message).toBe("Duplicate enum value")
+  })
+})
+
 describe("PlannedEvent", () => {
   it("defaults properties to []", () => {
     expect(PlannedEvent.parse(event).properties).toEqual([])
@@ -102,6 +113,12 @@ describe("PlanSnapshot", () => {
 
   it.each([0, -1, 1.5])("rejects version %s", (version) => {
     expect(PlanSnapshot.safeParse({ ...snapshot, version }).success).toBe(false)
+  })
+
+  it("rejects empty published_by", () => {
+    expect(
+      PlanSnapshot.safeParse({ ...snapshot, published_by: "" }).success,
+    ).toBe(false)
   })
 
   it("rejects a non-ISO published_at", () => {
@@ -189,6 +206,21 @@ describe("ObservedEvent", () => {
 
   it("accepts inferred property types", () => {
     expect(ObservedEvent.safeParse(observed).success).toBe(true)
+  })
+
+  it("rejects first_seen after last_seen with path last_seen", () => {
+    const r = ObservedEvent.safeParse({
+      ...observed,
+      first_seen: "2026-12-12T12:00:00Z",
+    })
+    expect(r.error?.issues[0]?.path).toEqual(["last_seen"])
+  })
+
+  it.each(["", "x".repeat(201)])("rejects property key %#", (key) => {
+    expect(
+      ObservedEvent.safeParse({ ...observed, properties: { [key]: "string" } })
+        .success,
+    ).toBe(false)
   })
 
   it("rejects an unknown inferred type", () => {

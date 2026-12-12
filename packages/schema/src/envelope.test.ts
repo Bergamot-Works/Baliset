@@ -91,9 +91,66 @@ describe("EventInput", () => {
     expect(r.error?.issues[0]?.path[0]).toBe("properties")
   })
 
-  it("counts arrays toward depth", () => {
-    const properties = { a: [[[[[[1]]]]]] }
+  it("counts arrays toward depth: 5 accepted, 6 rejected", () => {
+    const ok = { a: [[[[1]]]] }
+    const bad = { a: [[[[[1]]]]] }
+    expect(EventInput.safeParse({ ...valid, properties: ok }).success).toBe(
+      true,
+    )
+    expect(EventInput.safeParse({ ...valid, properties: bad }).success).toBe(
+      false,
+    )
+  })
+
+  it.each([10_000, 100_000])("rejects depth %s without throwing", (n) => {
+    let obj: unknown = 1
+    let arr: unknown = 1
+    for (let i = 0; i < n; i++) {
+      obj = { a: obj }
+      arr = [arr]
+    }
+    for (const properties of [obj, { a: arr }]) {
+      const r = EventInput.safeParse({ ...valid, properties })
+      expect(r.success).toBe(false)
+    }
+  })
+
+  it("rejects a 200k-element array without throwing", () => {
+    const properties = { a: new Array(200_000).fill(0) }
     expect(EventInput.safeParse({ ...valid, properties }).success).toBe(false)
+  })
+
+  it("accepts exactly 100 property keys and a 200-char event_name", () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [`k${i}`, i]),
+    )
+    const event_name = "x".repeat(200)
+    expect(
+      EventInput.safeParse({ ...valid, properties, event_name }).success,
+    ).toBe(true)
+  })
+
+  it("accepts exactly MAX_EVENT_BYTES as input and stored, rejects +1", () => {
+    const at = (extra: number) => {
+      const probe = { ...valid, properties: { blob: "" } }
+      const base = JSON.stringify(probe).length
+      return {
+        ...valid,
+        properties: { blob: "x".repeat(MAX_EVENT_BYTES - base + extra) },
+      }
+    }
+    const exact = at(0)
+    expect(JSON.stringify(exact).length).toBe(MAX_EVENT_BYTES)
+    expect(EventInput.safeParse(exact).success).toBe(true)
+    const row = {
+      ...exact,
+      project_id: stored.project_id,
+      received_at: stored.received_at,
+      plan_version: 1,
+    }
+    expect(StoredEvent.safeParse(row).success).toBe(true)
+    expect(JSON.stringify(at(1)).length).toBe(MAX_EVENT_BYTES + 1)
+    expect(EventInput.safeParse(at(1)).success).toBe(false)
   })
 
   it("rejects an event over MAX_EVENT_BYTES", () => {

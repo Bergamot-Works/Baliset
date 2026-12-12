@@ -50,10 +50,13 @@ describe("toManifest", () => {
   })
 
   it("does not leak mode, published_by or note", () => {
-    const json = JSON.stringify(toManifest(snapshot))
-    expect(json).not.toContain('"mode"')
-    expect(json).not.toContain("published_by")
-    expect(json).not.toContain("note")
+    const m = toManifest(snapshot)
+    for (const o of [m, ...m.events]) {
+      const keys = Object.keys(o)
+      for (const k of ["note", "mode", "published_by"]) {
+        expect(keys).not.toContain(k)
+      }
+    }
   })
 })
 
@@ -61,6 +64,12 @@ describe("Manifest", () => {
   it("rejects manifest_version 2", () => {
     const m = { ...toManifest(snapshot), manifest_version: 2 }
     expect(Manifest.safeParse(m).success).toBe(false)
+  })
+
+  it("rejects duplicate event names with path events", () => {
+    const m = toManifest(snapshot)
+    const r = Manifest.safeParse({ ...m, events: [m.events[0], m.events[0]] })
+    expect(r.error?.issues[0]?.path).toEqual(["events"])
   })
 
   it("rejects unknown keys", () => {

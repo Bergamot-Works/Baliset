@@ -13,7 +13,7 @@ import {
 export const jsonSchemas = {
   EventInput: z.toJSONSchema(EventInput),
   StoredEvent: z.toJSONSchema(StoredEvent),
-  PlanSnapshot: z.toJSONSchema(PlanSnapshot),
+  PlanSnapshot: z.toJSONSchema(PlanSnapshot, { io: "input" }),
   ProjectSettings: z.toJSONSchema(ProjectSettings),
   ViolationRollup: z.toJSONSchema(ViolationRollup),
   ObservedEvent: z.toJSONSchema(ObservedEvent),

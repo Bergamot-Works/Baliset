@@ -1,8 +1,10 @@
 import { z } from "zod"
 
-const name = z.string().min(1).max(200)
+export const name = z.string().min(1).max(200)
 
 const Scalar = z.enum(["string", "number", "integer", "boolean", "datetime"])
+
+const unique = (names: string[]) => new Set(names).size === names.length
 
 // One discriminated union builder so PropertyType and PlanProperty share variants.
 const typed = <S extends z.ZodRawShape>(shape: S) =>
@@ -11,12 +13,13 @@ const typed = <S extends z.ZodRawShape>(shape: S) =>
     z.strictObject({
       ...shape,
       type: z.literal("enum"),
-      values: z.array(z.string()).min(1),
+      values: z
+        .array(z.string().min(1))
+        .min(1)
+        .refine(unique, { error: "Duplicate enum value" }),
     }),
     z.strictObject({ ...shape, type: z.literal("array"), items: Scalar }),
   ])
-
-const unique = (names: string[]) => new Set(names).size === names.length
 
 export const PropertyType = typed({})
 export type PropertyType = z.infer<typeof PropertyType>
@@ -47,7 +50,7 @@ export type PlannedEvent = z.infer<typeof PlannedEvent>
 export const PlanSnapshot = z.strictObject({
   version: z.number().int().positive(),
   published_at: z.iso.datetime(),
-  published_by: z.string(),
+  published_by: z.string().min(1),
   note: z.string().optional(),
   events: z.array(PlannedEvent).refine((e) => unique(e.map((x) => x.name)), {
     error: "Duplicate event name",
@@ -63,16 +66,21 @@ export const ProjectSettings = z.strictObject({
 })
 export type ProjectSettings = z.infer<typeof ProjectSettings>
 
-export const ObservedEvent = z.strictObject({
-  project_id: z.uuid(),
-  event_name: name,
-  first_seen: z.iso.datetime(),
-  last_seen: z.iso.datetime(),
-  properties: z.record(
-    z.string(),
-    z.enum([...Scalar.options, "object", "enum", "array"]),
-  ),
-})
+export const ObservedEvent = z
+  .strictObject({
+    project_id: z.uuid(),
+    event_name: name,
+    first_seen: z.iso.datetime(),
+    last_seen: z.iso.datetime(),
+    properties: z.record(
+      name,
+      z.enum([...Scalar.options, "object", "enum", "array"]),
+    ),
+  })
+  .refine((e) => Date.parse(e.first_seen) <= Date.parse(e.last_seen), {
+    error: "first_seen must not be after last_seen",
+    path: ["last_seen"],
+  })
 export type ObservedEvent = z.infer<typeof ObservedEvent>
 
 export const ViolationRule = z.enum([

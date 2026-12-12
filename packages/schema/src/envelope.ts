@@ -6,10 +6,17 @@ const MAX_DEPTH = 5
 
 const id = z.string().min(1).max(200)
 
-const depth = (value: unknown): number =>
-  typeof value === "object" && value !== null
-    ? 1 + Math.max(0, ...Object.values(value).map(depth))
-    : 0
+// Iterative with early exit, so hostile nesting or breadth cannot overflow the stack.
+const withinDepth = (bag: unknown) => {
+  const stack: [unknown, number][] = [[bag, 1]]
+  for (let item = stack.pop(); item; item = stack.pop()) {
+    const [value, level] = item
+    if (typeof value !== "object" || value === null) continue
+    if (level > MAX_DEPTH) return false
+    for (const child of Object.values(value)) stack.push([child, level + 1])
+  }
+  return true
+}
 
 // lib is ES2023 only (no DOM or node types), but TextEncoder exists in every runtime.
 declare const TextEncoder: new () => { encode(s: string): Uint8Array }
@@ -17,12 +24,15 @@ declare const TextEncoder: new () => { encode(s: string): Uint8Array }
 const keyLimit = <T extends Record<string, unknown>>(bag: T) =>
   Object.keys(bag).length <= MAX_KEYS
 
+// Depth is checked on z.unknown() values first; z.json() recurses and only sees bounded input.
 const propertyBag = z
-  .record(z.string(), z.json())
-  .refine(keyLimit, { error: `At most ${MAX_KEYS} keys` })
-  .refine((bag) => depth(bag) <= MAX_DEPTH, {
-    error: `Nesting depth at most ${MAX_DEPTH}`,
-  })
+  .record(z.string(), z.unknown())
+  .refine(withinDepth, { error: `Nesting depth at most ${MAX_DEPTH}` })
+  .pipe(
+    z
+      .record(z.string(), z.json())
+      .refine(keyLimit, { error: `At most ${MAX_KEYS} keys` }),
+  )
 
 const nameVersion = z.strictObject({ name: z.string(), version: z.string() })
 
@@ -51,16 +61,17 @@ const base = z.strictObject({
 const sizeLimit = (event: unknown) =>
   new TextEncoder().encode(JSON.stringify(event)).length <= MAX_EVENT_BYTES
 
-const sizeError = { error: `Event over ${MAX_EVENT_BYTES} bytes serialized` }
-
-export const EventInput = base.refine(sizeLimit, sizeError)
+// Skip when a field already failed: the value may be unbounded and stringify could throw.
+export const EventInput = base.refine(sizeLimit, {
+  error: `Event over ${MAX_EVENT_BYTES} bytes serialized`,
+  when: ({ issues }) => issues.length === 0,
+})
 export type EventInput = z.infer<typeof EventInput>
 
-export const StoredEvent = base
-  .extend({
-    project_id: z.uuid(),
-    received_at: z.iso.datetime(),
-    plan_version: z.number().int().positive().nullable(),
-  })
-  .refine(sizeLimit, sizeError)
+// No size refine: the limit applies to the input (ADR-0001); server fields add bytes.
+export const StoredEvent = base.extend({
+  project_id: z.uuid(),
+  received_at: z.iso.datetime(),
+  plan_version: z.number().int().positive().nullable(),
+})
 export type StoredEvent = z.infer<typeof StoredEvent>
