@@ -16,7 +16,7 @@ Work is tracked in GitHub issues; follow epic and milestone order.
 ## Rules
 
 - Decided architecture items (stack, storage, plugin model, UI approach) are fixed; ask before changing them.
-- Record decisions as ADRs in docs/adr/.
+- Record decisions as ADRs in docs/adr/. ADRs are self-contained: they reference only other ADRs, never issues or stories.
 - No AGPL/SSPL/commercial-only dependencies. Check licenses before adding deps.
 - Out of scope: session replay, feature flags, A/B testing, billing.
 - Auth, SSO, SCIM, RBAC are first-party plugins using the public plugin contract.
@@ -25,6 +25,14 @@ Work is tracked in GitHub issues; follow epic and milestone order.
 - UI: logical CSS properties only (RTL), every string through i18n, every screen has loading/empty/error states,
   charts never rely on colour alone and always offer a data table.
 - Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
+
+## Agent skills
+
+- Skills live in `.agents/skills` (what `npx skills add -a codex` writes); `.claude/skills` is a symlink to it. Pins are in `skills-lock.json`.
+- Official skills first. A community skill needs its `SKILL.md` read first and the reason recorded in the pull request.
+- When adding a library, check for an official agent skill and record the result in the pull request.
+- Skills are excluded from Prettier and ESLint; review any file an installer edits.
+- The Zod skill is pruned of its Zod 3 files and CI harness (Zod 4 only); `computedHash` in `skills-lock.json` was recomputed after pruning, and those paths are git-ignored, so a `skills update` that restores them on disk does not re-add them to git.
 
 ## Commands
 

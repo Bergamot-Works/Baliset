@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "zod": {
+      "commit": "619b0fbd142f83eeee0c0a54efbd4352672aa51f",
+      "computedHash": "bdf6aaa1d2f4888ae6a47e5b49a10c30b3b4a312bbea6554ecb12d32bd2fd7f2",
+      "skillPath": "SKILL.md",
+      "source": "anivar/zod-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
