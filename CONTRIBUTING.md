@@ -6,6 +6,19 @@ mise run setup
 mise run check # full run of every project; CI runs `mise run check:affected`; `mise tasks` lists the rest
 ```
 
+## Local databases
+
+Needs Docker (Compose v2). Works on Apple Silicon and Linux (multi-arch images).
+
+```sh
+mise run db:up      # Postgres :5432 and ClickHouse :8123/:9000, bound to localhost, wait until healthy
+mise run db:migrate # run migrations for both
+mise run db:reset   # delete all local data, restart, migrate
+mise run db:down    # stop, keep data
+```
+
+Dev credentials (`baliset` / `baliset`, database `baliset`) are local-only.
+
 Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
 CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull requests and the merge queue: `nx affected` for lint, format, typecheck and test, then root-file formatting and the license check (`mise run check:affected`). The workflow has read-only `contents` permission. `main` is protected by the "Protect Main" ruleset, which must list `check` as a required status check.

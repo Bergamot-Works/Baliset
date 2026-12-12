@@ -134,3 +134,29 @@ run = "pnpm exec nx run-many -t test --projects='tag:type:plugin'"
 [tasks."lint:plugins"]
 description = "lint: all plugins"
 run = "pnpm exec nx run-many -t lint --projects='tag:type:plugin'"
+
+[tasks."db:up"]
+description = "Start local Postgres and ClickHouse and wait until healthy"
+run = "docker compose -f deploy/compose/dev.yml up -d --wait"
+
+[tasks."db:down"]
+description = "Stop the local databases (data kept)"
+run = "docker compose -f deploy/compose/dev.yml down"
+
+[tasks."db:reset"]
+description = "Delete all local database data, then start fresh and migrate"
+run = [
+  "docker compose -f deploy/compose/dev.yml down -v",
+  "mise run db:up",
+  "mise run db:migrate",
+]
+
+# Placeholder runner: #16 (Kysely) and #17 (ClickHouse) add their migration steps here.
+[tasks."db:migrate"]
+description = "Run migrations for Postgres and ClickHouse"
+depends = ["db:up"]
+run = [
+  "docker compose -f deploy/compose/dev.yml exec -T postgres psql -U baliset -d baliset -c 'select 1' > /dev/null",
+  "docker compose -f deploy/compose/dev.yml exec -T clickhouse clickhouse-client --user baliset --password baliset -q 'select 1' > /dev/null",
+  "echo 'Databases reachable. No migrations defined yet (see #16, #17).'",
+]
