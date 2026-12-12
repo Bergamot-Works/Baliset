@@ -9,7 +9,7 @@ tags: [baliset, charter, open-source, analytics]
 
 > Working tagline (not final): _Open-source product analytics you own._
 
-Companion document: [[Baliset - Claude Code Handoff]]
+Companion documents: [the Claude Code handoff](handoff.md), [the design hand-off](design/handoff.md), [the project plan](plan.md)
 
 ## 1. Summary
 
@@ -83,6 +83,9 @@ License: **Apache 2.0**.
 | API             | NestJS with the Fastify adapter                                                                                                                                                                                                    |
 | Ingestion       | Separate lean service (Fastify or Hono) in the same monorepo                                                                                                                                                                       |
 | Frontend        | React with the TanStack suite (Router, Query, Table, Form, Virtual, Charts, Devtools), built as a static SPA. Changed from SvelteKit on 2026-12-10. TanStack Start is not used, because the NestJS API already provides the server |
+| UI primitives   | React Aria Components (headless), wrapped in Baliset's own component set. Decided 2026-12-11. No styled component kit                                                                                                              |
+| Styling         | Plain CSS with design tokens as custom properties (`tokens.css`), scoped per component with CSS Modules. No Tailwind or CSS-in-JS runtime. Decided 2026-12-11                                                                      |
+| Visual design   | "Slate" palette, "Soft" neobrutalist intensity: flat hairline cards, key-cap buttons, light and dark modes. See [the design hand-off](design/handoff.md). Decided 2026-12-11                                                       |
 | Charts          | TanStack Charts as the primary layer, gated by a spike (funnel, retention heatmap, paths, high-volume time series). D3 modules for visuals the grammar cannot express; ECharts is the fallback                                     |
 | Postgres access | Kysely (query builder and migrations), Postgres only. ClickHouse uses the official client and its own migration tooling                                                                                                            |
 | i18n            | Paraglide JS (leaning; confirm after a short spike)                                                                                                                                                                                |
@@ -134,7 +137,7 @@ flowchart LR
 
 ## 10. Open questions
 
-- Tracking plan enforcement: reject unknown events, warn, or quarantine? Configurable per project?
+- Tracking plan enforcement: reject unknown events, warn, or quarantine? Configurable per project? (The UI prototype assumes a per-event mode: reject, warn or quarantine.)
 - Event schema versioning and how old events relate to new plan versions
 - Identity model: merge semantics, anonymous-to-known, account-level groups
 - Multi-tenancy model: organizations, projects, environments
@@ -146,6 +149,8 @@ flowchart LR
 - Contribution policy: DCO or CLA
 - TanStack Charts is young. Does it cover funnels, retention heatmaps and path diagrams, and does it hold up at high point counts? Spike before committing the reporting UI
 - i18n: translation workflow for contributors (Paraglide's editor tooling versus standard formats that Weblate or Crowdin consume), locale routing in the SPA, and number, date and plural formatting for analytics values
+- React Aria Components: confirm the exact component APIs for command palette, toast and segmented control against current docs, and decide whether its Table is needed beyond TanStack Table (record in an ADR)
+- CSS Modules per component versus one `@layer`-ordered stylesheet: pick one and record it in an ADR
 - iOS SDK distribution: Swift Package Manager expects the package at a repository root, so the Swift SDK likely needs its own repo (or a mirror)
 - Nx Cloud: confirm free-tier limits and decide whether CI depends on it. Builds must work without it so contributors are never required to use a third-party service
 - Replacing FullStory is out of scope, since replay is excluded. Decide what the company does about that.
@@ -153,5 +158,6 @@ flowchart LR
 ## 11. Next steps
 
 1. Final name checks: USPTO, GitHub org, npm scope and domain
-2. Hand off to Claude Code for repo setup and schema design (see [[Baliset - Claude Code Handoff]])
-3. Start UI design in parallel with Claude: dashboards, funnel and retention views
+2. Hand off to Claude Code for repo setup and schema design (see [the Claude Code handoff](handoff.md))
+3. UI design: Stage 2 prototype is done (Slate, Soft; all core screens, light and dark). Hand-off is in [the design hand-off](design/handoff.md). Remaining UI work is the port to React Aria Components and plain CSS, plus the TanStack Charts spike
+4. Work through the backlog in the order set out in [the project plan](plan.md)
