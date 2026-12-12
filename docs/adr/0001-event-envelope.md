@@ -1,6 +1,6 @@
 # 0001. Event envelope
 
-Status: proposed · Date: 2026-12-12 · Issue: #14
+Status: proposed · Date: 2026-12-12
 
 ## Context
 
@@ -35,7 +35,7 @@ Two shapes, both in `packages/schema` as Zod schemas with exported JSON Schema.
 | `received_at`  | RFC 3339 UTC string        | Server clock                                                                                     |
 | `plan_version` | positive integer or `null` | Plan version the event was validated against; `null` when the event name is unplanned (ADR-0002) |
 
-Limits (proposed, enforced by ingest): `properties`, `user_properties` and `groups` at most 100 keys each, nested depth at most 5, one event at most 32 KiB serialized. IP address and user agent are not envelope fields; their handling is a privacy decision for Phase 6.
+Limits (proposed, enforced by ingest): `properties`, `user_properties` and `groups` at most 100 keys each, nested depth at most 5, one event at most 32 KiB serialized. IP address and user agent are not envelope fields; their handling is a separate privacy decision, not made here.
 
 ## Alternatives
 
@@ -47,10 +47,10 @@ Limits (proposed, enforced by ingest): `properties`, `user_properties` and `grou
 
 - Retries from mobile offline queues are safe: same `event_id`, same row.
 - Adding a context field is backwards compatible; changing a required field is a breaking change needing a new ADR.
-- Storage (#17) keys dedupe on `(project_id, event_id)`.
+- Event storage keys dedupe on `(project_id, event_id)`.
 
 ## Open questions
 
 - Clock skew: trust client `timestamp`, or clamp against `received_at` beyond a threshold? Proposal: keep both, clamp nothing, let reports choose.
 - Are the proposed limits right? Proposal: ship them as defaults, make them configurable later.
-- Batch envelope (a `sent_at` for skew correction) is left to #23.
+- Batch envelope (a `sent_at` for skew correction) is left to the ingest endpoint design.

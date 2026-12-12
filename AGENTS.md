@@ -16,7 +16,7 @@ Work is tracked in GitHub issues; follow epic and milestone order.
 ## Rules
 
 - Decided architecture items (stack, storage, plugin model, UI approach) are fixed; ask before changing them.
-- Record decisions as ADRs in docs/adr/.
+- Record decisions as ADRs in docs/adr/. ADRs are self-contained: they reference only other ADRs, never issues or stories.
 - No AGPL/SSPL/commercial-only dependencies. Check licenses before adding deps.
 - Out of scope: session replay, feature flags, A/B testing, billing.
 - Auth, SSO, SCIM, RBAC are first-party plugins using the public plugin contract.

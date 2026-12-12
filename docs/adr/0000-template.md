@@ -1,6 +1,6 @@
 # NNNN. Title
 
-Status: proposed | accepted | superseded by NNNN · Date: YYYY-MM-DD · Issue: #N (discussion issue)
+Status: proposed | accepted | superseded by NNNN · Date: YYYY-MM-DD
 
 ## Context
 
