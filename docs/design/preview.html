@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-mode="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Baliset design tokens preview</title>
+    <link rel="stylesheet" href="./tokens.css" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--color-background);
+        color: var(--color-foreground);
+        font-family: var(--font-body);
+        font-size: var(--font-size-body);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-family: var(--font-display);
+        font-size: var(--h1-size);
+        font-weight: var(--h1-weight);
+        letter-spacing: var(--h1-letter-spacing);
+      }
+      h1 mark {
+        background: linear-gradient(transparent 55%, var(--color-accent) 55%);
+        color: inherit;
+      }
+      h2 {
+        margin: 32px 0 12px;
+        font-family: var(--font-mono);
+        font-size: var(--font-size-caption);
+        font-weight: 600;
+        letter-spacing: var(--label-tracking);
+        text-transform: uppercase;
+        color: var(--color-muted-foreground);
+      }
+      .bar {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 10px;
+      }
+      .swatch {
+        border: var(--hairline-width) solid var(--panel-border);
+        border-radius: var(--radius);
+        background: var(--color-card);
+        overflow: hidden;
+        font-size: var(--font-size-caption);
+      }
+      .swatch .chip {
+        block-size: 40px;
+        border-block-end: var(--hairline-width) solid var(--panel-border);
+      }
+      .swatch .meta {
+        padding: 6px 8px;
+        font-family: var(--font-mono);
+      }
+      .swatch .meta span {
+        display: block;
+        color: var(--color-muted-foreground);
+      }
+      .card {
+        background: var(--color-card);
+        border: var(--hairline-width) solid var(--panel-border);
+        border-radius: var(--radius);
+        padding: var(--card-padding);
+        box-shadow: var(--card-shadow);
+        max-inline-size: 420px;
+      }
+      .card h3 {
+        margin: 0 0 8px;
+        font-family: var(--font-display);
+      }
+      .btn {
+        min-block-size: var(--control-height);
+        padding-inline: 14px;
+        border: var(--control-border-width) solid var(--control-border);
+        border-radius: var(--radius);
+        background: var(--color-primary);
+        color: var(--color-on-primary);
+        font: inherit;
+        font-weight: 600;
+        box-shadow: var(--btn-shadow);
+        cursor: pointer;
+      }
+      .btn:hover {
+        box-shadow: var(--btn-shadow-hover);
+        transform: translate(var(--btn-offset-hover), var(--btn-offset-hover));
+      }
+      .btn:active {
+        box-shadow: var(--btn-shadow-press);
+        transform: translate(var(--btn-offset-press), var(--btn-offset-press));
+      }
+      [dir="rtl"] .btn:hover,
+      [dir="rtl"] .btn:active {
+        /* The shadow is directional; mirror the offset in RTL previews. */
+        transform: translate(
+          calc(var(--btn-offset-hover) * -1),
+          var(--btn-offset-hover)
+        );
+      }
+      :focus-visible {
+        outline: 2px solid var(--color-ring);
+        outline-offset: 2px;
+      }
+      .tag {
+        display: inline-block;
+        padding: 2px 10px;
+        border: var(--hairline-width) solid var(--color-success);
+        border-radius: var(--radius-chip);
+        color: var(--color-success);
+        font-size: var(--font-size-caption);
+        font-weight: 600;
+      }
+      .field {
+        display: grid;
+        gap: 4px;
+        max-inline-size: 280px;
+      }
+      .field label {
+        font-family: var(--font-mono);
+        font-size: var(--font-size-caption);
+        letter-spacing: var(--label-tracking);
+        text-transform: uppercase;
+      }
+      .field input {
+        min-block-size: var(--control-height);
+        padding-inline: 10px;
+        border: var(--control-border-width) solid var(--control-border);
+        border-radius: var(--radius);
+        background: var(--color-card);
+        color: var(--color-foreground);
+        font: inherit;
+      }
+      .type > * {
+        margin-block: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Baliset <mark>design</mark> tokens</h1>
+    <div class="bar" role="group" aria-label="Preview options">
+      <button class="btn" type="button" id="mode">Toggle light / dark</button>
+      <button class="btn" type="button" id="dir">Toggle LTR / RTL</button>
+    </div>
+
+    <h2>Colour</h2>
+    <div class="grid" id="colours"></div>
+
+    <h2>Chart series</h2>
+    <div class="grid" id="charts"></div>
+
+    <h2>Components</h2>
+    <div class="bar">
+      <button class="btn" type="button">Primary button</button>
+      <span class="tag">Healthy</span>
+    </div>
+    <p></p>
+    <div class="card">
+      <h3>Card title</h3>
+      <p>Flat hairline card, no shadow.</p>
+      <div class="field">
+        <label for="name">Name</label>
+        <input id="name" type="text" value="Sample value" />
+      </div>
+    </div>
+
+    <h2>Type scale</h2>
+    <div class="type">
+      <div style="font: var(--h1-weight) var(--h1-size) var(--font-display)">
+        Heading 28 / 800
+      </div>
+      <div style="font-size: var(--font-size-body)">
+        Body 14 Instrument Sans
+      </div>
+      <div style="font-size: var(--font-size-dense)">Dense 13</div>
+      <div style="font-size: var(--font-size-caption)">Caption 12</div>
+      <div style="font-family: var(--font-mono)">Mono 1,234,567</div>
+    </div>
+
+    <script>
+      const root = document.documentElement
+      const colourNames = [
+        "background",
+        "foreground",
+        "card",
+        "muted",
+        "muted-foreground",
+        "border",
+        "hairline",
+        "primary",
+        "on-primary",
+        "accent",
+        "on-accent",
+        "destructive",
+        "success",
+        "warning",
+        "sidebar",
+        "on-sidebar",
+        "ring",
+        "grid",
+        "heat-lo",
+        "heat-hi",
+      ].map((n) => "--color-" + n)
+      const chartNames = [1, 2, 3, 4, 5].map((n) => "--chart-" + n)
+
+      function render(containerId, names) {
+        const style = getComputedStyle(root)
+        const box = document.getElementById(containerId)
+        box.replaceChildren()
+        for (const name of names) {
+          const value = style.getPropertyValue(name).trim()
+          const el = document.createElement("div")
+          el.className = "swatch"
+          const chip = document.createElement("div")
+          chip.className = "chip"
+          chip.style.background = "var(" + name + ")"
+          const meta = document.createElement("div")
+          meta.className = "meta"
+          meta.textContent = name
+          const hex = document.createElement("span")
+          hex.textContent = value
+          meta.append(hex)
+          el.append(chip, meta)
+          box.append(el)
+        }
+      }
+      function renderAll() {
+        render("colours", colourNames)
+        render("charts", chartNames)
+      }
+      document.getElementById("mode").addEventListener("click", () => {
+        root.dataset.mode = root.dataset.mode === "dark" ? "light" : "dark"
+        renderAll()
+      })
+      document.getElementById("dir").addEventListener("click", () => {
+        root.dir = root.dir === "rtl" ? "ltr" : "rtl"
+      })
+      renderAll()
+    </script>
+  </body>
+</html>
