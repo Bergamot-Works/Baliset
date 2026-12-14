@@ -98,12 +98,17 @@
         box-shadow: var(--btn-shadow-press);
         transform: translate(var(--btn-offset-press), var(--btn-offset-press));
       }
-      [dir="rtl"] .btn:hover,
-      [dir="rtl"] .btn:active {
-        /* The shadow is directional; mirror the offset in RTL previews. */
+      /* The shadow token is physical and does not mirror yet (known issue, see ADR-0005). */
+      [dir="rtl"] .btn:hover {
         transform: translate(
           calc(var(--btn-offset-hover) * -1),
           var(--btn-offset-hover)
+        );
+      }
+      [dir="rtl"] .btn:active {
+        transform: translate(
+          calc(var(--btn-offset-press) * -1),
+          var(--btn-offset-press)
         );
       }
       :focus-visible {

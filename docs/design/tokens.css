@@ -1,6 +1,6 @@
 /*
  * Baliset design tokens. Slate palette, Soft intensity.
- * Light is the default (:root); set data-mode="dark" on an ancestor for dark.
+ * Light is the default (:root); set data-mode="dark" on the document root (<html>) for dark (see ADR-0005).
  * No @layer wrapper: the layer order is decided with the component styling ADR.
  * Chart dash and marker are not colours; they are documented in design-language.md.
  */
