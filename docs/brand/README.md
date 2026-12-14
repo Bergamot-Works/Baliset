@@ -6,14 +6,14 @@ The wordmark is Bricolage Grotesque ExtraBold converted to outlines, so it rende
 
 ## Files (`docs/brand/logo/`)
 
-| File | Use |
-| --- | --- |
-| `baliset-icon.svg` | App icon, avatar, social image. Blue tile, white strings, amber accent. |
-| `baliset-icon-small.svg` | The same icon with three strings. Use below 24 px (favicon, tabs). |
-| `baliset-logo-horizontal-light.svg` / `-dark.svg` | Header and sign-in lockup. `light` is for light surfaces, `dark` for dark surfaces. |
-| `baliset-logo-stacked-light.svg` / `-dark.svg` | Square spaces, posters, README header. |
-| `baliset-mark-light.svg` / `-dark.svg` | The strings without the tile. On light surfaces the accent string is blue, because amber is only 1.4:1 against the light surface. |
-| `baliset-mark-small-light.svg` / `-dark.svg` | Three-string mark for small sizes. |
+| File                                              | Use                                                                                                                               |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `baliset-icon.svg`                                | App icon, avatar, social image. Blue tile, white strings, amber accent.                                                           |
+| `baliset-icon-small.svg`                          | The same icon with three strings. Use below 24 px (favicon, tabs).                                                                |
+| `baliset-logo-horizontal-light.svg` / `-dark.svg` | Header and sign-in lockup. `light` is for light surfaces, `dark` for dark surfaces.                                               |
+| `baliset-logo-stacked-light.svg` / `-dark.svg`    | Square spaces, posters, README header.                                                                                            |
+| `baliset-mark-light.svg` / `-dark.svg`            | The strings without the tile. On light surfaces the accent string is blue, because amber is only 1.4:1 against the light surface. |
+| `baliset-mark-small-light.svg` / `-dark.svg`      | Three-string mark for small sizes.                                                                                                |
 
 ## Rules
 
