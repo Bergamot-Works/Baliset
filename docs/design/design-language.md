@@ -115,7 +115,7 @@ Each row is the React Aria Components (RAC) building block our component wraps. 
 ## Styling rules
 
 1. Design tokens live in one `tokens.css` as custom properties, light and dark under `[data-mode]`.
-2. One CSS Module per component for scoping, so editing a button cannot break a report page. A single `@layer`-ordered stylesheet is an acceptable alternative; choose one and record it in an ADR.
+2. One CSS Module per component for scoping, so editing a button cannot break a report page. ADR-0005 chose CSS Modules with one `@layer` order over a single layered stylesheet.
 3. Style states with RAC data attributes: `[data-pressed]`, `[data-hovered]`, `[data-focus-visible]`, `[data-selected]`, `[data-disabled]`, `[data-invalid]`. Check the names against the current RAC docs.
 4. Logical properties only (`margin-inline-start`, `inset-inline-end`, `text-align: start`). No `left` or `right` in component CSS.
 5. Our components wrap RAC and keep the prop API above. Screens import only our components, never RAC directly.
