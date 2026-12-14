@@ -1,5 +1,12 @@
 {
   "skills": {
+    "react-aria": {
+      "computedHash": "a9d84819b7cb96ec63a36f2daacb7944c3594ce129d9a7160974a6a98089b66f",
+      "source": "react-aria.adobe.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://react-aria.adobe.com",
+      "wellKnownDigest": "sha256:b270ac0b3159980138ad1e985050b903358f7795921b11640f33a270f73238ad"
+    },
     "zod": {
       "commit": "619b0fbd142f83eeee0c0a54efbd4352672aa51f",
       "computedHash": "bdf6aaa1d2f4888ae6a47e5b49a10c30b3b4a312bbea6554ecb12d32bd2fd7f2",
