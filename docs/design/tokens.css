@@ -1,0 +1,120 @@
+/*
+ * Baliset design tokens. Slate palette, Soft intensity.
+ * Light is the default (:root); set data-mode="dark" on the document root (<html>) for dark (see ADR-0005).
+ * No @layer wrapper: custom properties are declared unlayered (ADR-0005 sets the layer order for component CSS).
+ * Chart dash and marker are not colours; they are documented in design-language.md.
+ */
+
+/* Structure, elevation and type: identical in both modes */
+:root {
+  --radius: 6px;
+  --radius-chip: 999px;
+  --control-height: 32px;
+  --row-height: 32px;
+  --card-padding: 14px;
+
+  --font-size-body: 14px;
+  --font-size-dense: 13px;
+  --font-size-caption: 12px;
+  --h1-size: 28px;
+  --h1-weight: 800;
+  --h1-letter-spacing: -0.02em;
+  --label-tracking: 0.08em;
+
+  --hairline-width: 1px;
+  --control-border-width: 1.5px;
+
+  --font-display:
+    "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --font-body:
+    "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas,
+    monospace;
+}
+
+:root,
+[data-mode="light"] {
+  color-scheme: light;
+
+  --color-background: #edf0f4;
+  --color-foreground: #141a24;
+  --color-card: #fafbfd;
+  --color-muted: #e1e6ed;
+  --color-muted-foreground: #4f5b6c;
+  --color-border: #141a24;
+  --color-hairline: #cfd6e0;
+  --color-primary: #1e5fd8;
+  --color-on-primary: #ffffff;
+  --color-accent: #f5c84b;
+  --color-on-accent: #141a24;
+  --color-destructive: #b3261e;
+  --color-success: #1e7a44;
+  --color-warning: #8a5300;
+  --color-sidebar: #e4e9f0;
+  --color-on-sidebar: #141a24;
+  --color-ring: #7a3fd0;
+  --color-grid: #dce2ea;
+  --color-heat-lo: #fafbfd;
+  --color-heat-hi: #1e5fd8;
+
+  --chart-1: #2563c9;
+  --chart-2: #d98a1f;
+  --chart-3: #0b8f86;
+  --chart-4: #7a3fd0;
+  --chart-5: #c2406f;
+}
+
+[data-mode="dark"] {
+  color-scheme: dark;
+
+  --color-background: #12161d;
+  --color-foreground: #edf1f7;
+  --color-card: #1a1f28;
+  --color-muted: #242b36;
+  --color-muted-foreground: #b2bccb;
+  --color-border: #76849a;
+  --color-hairline: #2d3544;
+  --color-primary: #6aa6ff;
+  --color-on-primary: #0b1220;
+  --color-accent: #f5c84b;
+  --color-on-accent: #141a24;
+  --color-destructive: #ff8a80;
+  --color-success: #6bd38e;
+  --color-warning: #f5c84b;
+  --color-sidebar: #0f131a;
+  --color-on-sidebar: #edf1f7;
+  --color-ring: #f5c84b;
+  --color-grid: #262d39;
+  --color-heat-lo: #1a1f28;
+  --color-heat-hi: #6aa6ff;
+
+  --chart-1: #5b97f0;
+  --chart-2: #d08e24;
+  --chart-3: #2fb0a6;
+  --chart-4: #9c7ce8;
+  --chart-5: #e0587f;
+}
+
+/* Soft elevation. Derived from the mode colours, so declared for both modes. */
+:root,
+[data-mode="light"],
+[data-mode="dark"] {
+  --panel-border: color-mix(
+    in srgb,
+    var(--color-border) 38%,
+    var(--color-hairline)
+  );
+  --control-border: var(--color-border);
+
+  --card-shadow: none;
+
+  --btn-shadow: 2px 2px 0 var(--color-border);
+  --btn-offset: 0px;
+  --btn-shadow-hover: 1px 1px 0 var(--color-border);
+  --btn-offset-hover: 1px;
+  --btn-shadow-press: none;
+  --btn-offset-press: 2px;
+}
