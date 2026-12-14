@@ -1,6 +1,6 @@
 # 0003. Tenancy and identity model
 
-Status: accepted · Date: 2026-12-12
+Status: accepted; the Tenancy section is superseded by 0006 · Date: 2026-12-12
 
 ## Context
 
@@ -11,6 +11,8 @@ A Baliset instance is run by one company. A hosted multi-tenant offering is not 
 ## Decision
 
 ### Tenancy
+
+_Superseded by ADR-0006, which adds an Organization layer above Project. The Project and Environment semantics below still apply._
 
 The hierarchy is **Instance > Project > Environment**. There is no Organization entity in v1.
 
@@ -56,7 +58,7 @@ Erasing a user deletes their events and their mapping rows, including the rows o
 
 - Every user-level query joins through the mapping. The cost is unmeasured and is part of the event table benchmark; so is whether `environment` belongs in the events sort key.
 - API keys carry a project and an environment. Ingest resolves both from the key.
-- The system-data schema has no organizations table. A project belongs to the instance.
+- ~~The system-data schema has no organizations table.~~ Superseded by ADR-0006: projects belong to an organization.
 - ADR-0001 gains an additive `StoredEvent.environment`; `packages/schema` must follow.
 - The management API and UI need an unmerge action, a per-user export and an erase action, with an audit trail.
 - SDKs must implement the reset behaviour on logout.

@@ -17,9 +17,24 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: baliset
+          POSTGRES_PASSWORD: baliset
+          POSTGRES_DB: baliset
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U baliset"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       # CI never needs Nx Cloud; the cache is optional.
       NX_NO_CLOUD: "true"
+      DATABASE_URL: postgres://baliset:baliset@127.0.0.1:5432/baliset
       NX_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       NX_HEAD: ${{ github.sha }}
     steps:
@@ -30,3 +45,5 @@ jobs:
       - uses: jdx/mise-action@v5
       - run: mise run setup
       - run: mise run check:affected
+      # Generated DB types must match the migrations.
+      - run: mise run db:types:check

@@ -4,3 +4,4 @@ packages:
   - plugins/*
 allowBuilds:
   nx: true
+  esbuild: false
