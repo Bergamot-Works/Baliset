@@ -22,3 +22,7 @@ The wordmark is Bricolage Grotesque ExtraBold converted to outlines, so it rende
 - Do not recolour, stretch, rotate, outline or add effects. Pick the light or dark file for the surface instead.
 - The tile colour is the Slate primary (`#1E5FD8`) and the accent is `#F5C84B`. White on the tile is 5.7:1, amber on the tile is 3.6:1.
 - Do not place the amber-accented mark on a light surface. Use the `light` mark files, which switch the accent to blue.
+
+## Generated assets
+
+`mise run brand:icons` renders the favicon (`favicon.svg`, and `favicon.ico` with 16, 32 and 48 px images, the 16 px one from the small icon), `apple-touch-icon.png`, `icon-192.png` and `icon-512.png` into `apps/web/public/`, and the 1280x640 social preview into `docs/brand/social-preview.png`. Rerun it after changing a logo file and commit the output. GitHub has no API for the repository social preview, so upload `social-preview.png` under Settings, Social preview.
