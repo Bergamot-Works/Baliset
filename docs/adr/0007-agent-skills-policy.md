@@ -19,19 +19,21 @@ Coding agents make fewer mistakes when they load an up-to-date skill for a libra
 
 ## Installed skills
 
-| Skill                                                                                  | Source                     | Kind                                   | Pin                                     |
-| -------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------- | --------------------------------------- |
-| `nx-workspace`, `nx-run-tasks`, `nx-generate`, `nx-plugins`, `link-workspace-packages` | `nrwl/nx-ai-agents-config` | Official (Nx maintainers)              | commit `774bfa4`                        |
-| `clickhouse-best-practices`, `clickhouse-js-node-troubleshooting`                      | `ClickHouse/agent-skills`  | Official (ClickHouse Inc.), Apache-2.0 | commit `0f0d2a0`                        |
-| `vitest`                                                                               | `antfu/skills`             | Community                              | commit `816b8d1`                        |
-| `react-aria`                                                                           | `react-aria.adobe.com`     | Official (Adobe), see ADR-0005         | well-known digest in `skills-lock.json` |
-| `zod`                                                                                  | `anivar/zod-skill`         | Community                              | commit `619b0fb`                        |
+| Skill                                                                                  | Source                        | Kind                                                                       | Pin                                     |
+| -------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------- | --------------------------------------- |
+| `nx-workspace`, `nx-run-tasks`, `nx-generate`, `nx-plugins`, `link-workspace-packages` | `nrwl/nx-ai-agents-config`    | Official (Nx maintainers)                                                  | commit `774bfa4`                        |
+| `clickhouse-best-practices`, `clickhouse-js-node-troubleshooting`                      | `ClickHouse/agent-skills`     | Official (ClickHouse Inc.), Apache-2.0                                     | commit `0f0d2a0`                        |
+| `vitest`                                                                               | `antfu/skills`                | Community                                                                  | commit `816b8d1`                        |
+| `typescript-strict`                                                                    | `microsoft/typescript-skills` | Microsoft-published; not confirmed to come from the TypeScript maintainers | commit `7b3a142`                        |
+| `react-aria`                                                                           | `react-aria.adobe.com`        | Official (Adobe), see ADR-0005                                             | well-known digest in `skills-lock.json` |
+| `zod`                                                                                  | `anivar/zod-skill`            | Community                                                                  | commit `619b0fb`                        |
 
 Notes:
 
 - **Nx.** Only the five general skills are installed. `monitor-ci`, `nx-cloud-*`, `nx-import` and the Nx Cloud plugin skills are not, because they require Nx Cloud or a task the repository does not do.
 - **ClickHouse.** The `clickhouse-best-practices` rule `agent-connect-mcp` recommends installing an MCP server with `pip`; per the rule above agents do not follow it. The `chdb-*`, `clickstack-*`, `infra-*`, `clickhouse-architecture-advisor`, `clickhouse-managed-postgres-rca` and `clickhouse-js-node-rowbinary` skills are not installed. `infra-postgres` is a ClickHouse Cloud tool, not an official Postgres skill. `clickhouse-js-node-coding` is deferred until the ClickHouse client is chosen.
 - **Vitest.** No official skill exists. The community skill is generated from the Vitest repository at 5.1.0-beta.1 and the repository pins Vitest 5.1.x, so its references match. Its examples use plain Vitest, which is what the repository uses. Revisit it when Vitest moves to a new minor version.
+- **TypeScript strict.** A single `SKILL.md` with no scripts or references. It forbids new `any`, double assertions and `@ts-ignore`, and requires a pass/fail ledger of checks, which fits the repository's strict settings. Its "add a build script" advice is not in this skill. Run checks through `mise` and Nx, not `package.json` scripts.
 - **Zod and React Aria.** Unchanged; see `AGENTS.md` and ADR-0005.
 
 ## Research: tools without an installed skill
@@ -40,7 +42,7 @@ Notes:
 - **ESLint:** no official skill; the ESLint repository only carries an `AGENTS.md` for contributors to ESLint itself. Not installed.
 - **Prettier:** none found. Not installed.
 - **typescript-eslint:** its published skills are for contributing to typescript-eslint, not for using it. Not installed.
-- **TypeScript:** `microsoft/typescript-skills` exists (project setup, strict mode, publishing types, upgrades, project references). It is task-specific, and `typescript-project-setup` tells agents to add build scripts to `package.json`, which contradicts ADR-0004. Not installed; revisit when a TypeScript upgrade is planned and read `typescript-update` first.
+- **TypeScript:** `microsoft/typescript-skills` publishes five skills. Only `typescript-strict` is installed (see the notes above). `typescript-project-setup` tells agents to add build scripts to `package.json`, which contradicts ADR-0004. `typescript-publish-types`, `typescript-build-references` and `typescript-update` are task-specific; read `typescript-update` before a TypeScript upgrade.
 
 ## Alternatives
 

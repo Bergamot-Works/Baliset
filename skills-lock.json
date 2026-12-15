@@ -56,6 +56,13 @@
       "sourceUrl": "https://react-aria.adobe.com",
       "wellKnownDigest": "sha256:b270ac0b3159980138ad1e985050b903358f7795921b11640f33a270f73238ad"
     },
+    "typescript-strict": {
+      "commit": "7b3a142e06eb6c03ff4bd0d4e5ea373b32c1c0c9",
+      "computedHash": "5e568717133062bb5fb2329547acc86e8acd3162568f1cfa09aa08f2a19ad3df",
+      "skillPath": "plugins/typescript/skills/typescript-strict/SKILL.md",
+      "source": "microsoft/typescript-skills",
+      "sourceType": "github"
+    },
     "vitest": {
       "commit": "816b8d1a39fb785ebfc3a4f37fa0f3eab759e2eb",
       "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d",
