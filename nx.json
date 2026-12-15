@@ -46,7 +46,7 @@
         "command": "vitest run --passWithNoTests --exclude \"**/node_modules/**\" --exclude \"**/*.e2e.test.ts\" --root {projectRoot}",
         "cwd": "{workspaceRoot}"
       },
-      "inputs": ["default", "^default"]
+      "inputs": ["default", "^default", { "env": "DATABASE_URL" }]
     },
     "test:e2e": {
       "executor": "nx:run-commands",

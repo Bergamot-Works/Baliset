@@ -8,5 +8,14 @@
     "tags": [
       "type:package"
     ]
+  },
+  "dependencies": {
+    "kysely": "^0.29.9",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "kysely-codegen": "^0.20.0",
+    "tsx": "^4.23.16"
   }
 }

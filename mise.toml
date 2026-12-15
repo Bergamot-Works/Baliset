@@ -151,12 +151,41 @@ run = [
   "mise run db:migrate",
 ]
 
-# Placeholder runner: #16 (Kysely) and #17 (ClickHouse) add their migration steps here.
+# #16 added the Postgres step; #17 adds the ClickHouse one.
 [tasks."db:migrate"]
 description = "Run migrations for Postgres and ClickHouse"
 depends = ["db:up"]
 run = [
-  "docker compose -f deploy/compose/dev.yml exec -T postgres psql -U baliset -d baliset -c 'select 1' > /dev/null",
+  "mise run db:migrate:postgres",
   "docker compose -f deploy/compose/dev.yml exec -T clickhouse clickhouse-client --user baliset --password baliset -q 'select 1' > /dev/null",
-  "echo 'Databases reachable. No migrations defined yet (see #16, #17).'",
+  "echo 'Postgres migrated. ClickHouse has no migrations yet (see #17).'",
 ]
+
+[tasks."db:types"]
+description = "Regenerate the committed Postgres types from a freshly migrated database"
+depends = ["db:up"]
+run = [
+  "mise run db:migrate:postgres",
+  "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec kysely-codegen --dialect postgres --out-file src/types.generated.ts --exclude-pattern 'public.kysely_*'",
+  "pnpm exec prettier --write packages/db/src/types.generated.ts",
+]
+
+[tasks."db:types:check"]
+description = "Fail if the committed Postgres types differ from the migrations (CI; expects DATABASE_URL to point at an empty database)"
+run = [
+  "pnpm --filter @baliset/db exec tsx src/cli.ts up",
+  "pnpm --filter @baliset/db exec kysely-codegen --dialect postgres --out-file src/types.generated.ts --exclude-pattern 'public.kysely_*'",
+  "pnpm exec prettier --write packages/db/src/types.generated.ts",
+  "git ls-files --error-unmatch packages/db/src/types.generated.ts",
+  "git diff --exit-code packages/db/src/types.generated.ts",
+]
+
+[tasks."db:migrate:postgres"]
+description = "Apply pending Postgres migrations to the local database"
+depends = ["db:up"]
+run = "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec tsx src/cli.ts up"
+
+[tasks."db:migrate:status"]
+description = "Show applied and pending Postgres migrations"
+depends = ["db:up"]
+run = "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec tsx src/cli.ts status"
