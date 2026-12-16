@@ -1,11 +1,74 @@
 {
   "skills": {
+    "clickhouse-best-practices": {
+      "commit": "0f0d2a01c3043888aeadefe98ade9c710a611d9c",
+      "computedHash": "9f89e345eca543aa85077b886f84bdc4c984fead28673a48319e354e29d9dacd",
+      "skillPath": "skills/clickhouse-best-practices/SKILL.md",
+      "source": "ClickHouse/agent-skills",
+      "sourceType": "github"
+    },
+    "clickhouse-js-node-troubleshooting": {
+      "commit": "0f0d2a01c3043888aeadefe98ade9c710a611d9c",
+      "computedHash": "f0bc141ebe6ed7660815460135db01a1e68ff22780194c46260de73f805e1eda",
+      "skillPath": "skills/clickhouse-js-node-troubleshooting/SKILL.md",
+      "source": "ClickHouse/agent-skills",
+      "sourceType": "github"
+    },
+    "link-workspace-packages": {
+      "commit": "774bfa4c3c4c2e629f2a85d171d3183179731696",
+      "computedHash": "40a2d9d7e659a1849bd1375fff6837ed154250240c7afd5908cc6a5dfaa1e5f5",
+      "skillPath": "skills/link-workspace-packages/SKILL.md",
+      "source": "nrwl/nx-ai-agents-config",
+      "sourceType": "github"
+    },
+    "nx-generate": {
+      "commit": "774bfa4c3c4c2e629f2a85d171d3183179731696",
+      "computedHash": "7be569456abfdbbefd01fa3aafea7cfe1ed1bbf659ada20b9c122cdfdce22672",
+      "skillPath": "skills/nx-generate/SKILL.md",
+      "source": "nrwl/nx-ai-agents-config",
+      "sourceType": "github"
+    },
+    "nx-plugins": {
+      "commit": "774bfa4c3c4c2e629f2a85d171d3183179731696",
+      "computedHash": "e8a105aac5c56158f829562cd8bd0b0d26ecc3835c6e2d48b3afd2b2a4a9d346",
+      "skillPath": "skills/nx-plugins/SKILL.md",
+      "source": "nrwl/nx-ai-agents-config",
+      "sourceType": "github"
+    },
+    "nx-run-tasks": {
+      "commit": "774bfa4c3c4c2e629f2a85d171d3183179731696",
+      "computedHash": "60b9ce79b342b2b95a56294abe89407884eb18fce0a04c9bb199564201403297",
+      "skillPath": "skills/nx-run-tasks/SKILL.md",
+      "source": "nrwl/nx-ai-agents-config",
+      "sourceType": "github"
+    },
+    "nx-workspace": {
+      "commit": "774bfa4c3c4c2e629f2a85d171d3183179731696",
+      "computedHash": "f3353821bc40fef50e72ae05cce3efcf1f187b52d515239e728a2f29c04175e3",
+      "skillPath": "skills/nx-workspace/SKILL.md",
+      "source": "nrwl/nx-ai-agents-config",
+      "sourceType": "github"
+    },
     "react-aria": {
       "computedHash": "a9d84819b7cb96ec63a36f2daacb7944c3594ce129d9a7160974a6a98089b66f",
       "source": "react-aria.adobe.com",
       "sourceType": "well-known",
       "sourceUrl": "https://react-aria.adobe.com",
       "wellKnownDigest": "sha256:b270ac0b3159980138ad1e985050b903358f7795921b11640f33a270f73238ad"
+    },
+    "typescript-strict": {
+      "commit": "7b3a142e06eb6c03ff4bd0d4e5ea373b32c1c0c9",
+      "computedHash": "5e568717133062bb5fb2329547acc86e8acd3162568f1cfa09aa08f2a19ad3df",
+      "skillPath": "plugins/typescript/skills/typescript-strict/SKILL.md",
+      "source": "microsoft/typescript-skills",
+      "sourceType": "github"
+    },
+    "vitest": {
+      "commit": "816b8d1a39fb785ebfc3a4f37fa0f3eab759e2eb",
+      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d",
+      "skillPath": "skills/vitest/SKILL.md",
+      "source": "antfu/skills",
+      "sourceType": "github"
     },
     "zod": {
       "commit": "619b0fbd142f83eeee0c0a54efbd4352672aa51f",
