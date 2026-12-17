@@ -11,6 +11,9 @@ import {
   readMigrationFiles,
 } from "./sql-files"
 
+// The lock is never renewed: a single statement that runs longer than the ttl
+// lets the lock expire, so another runner may overlap it. The ownership checks
+// below stop the slow runner at its next step, not mid-statement.
 export const DEFAULT_LOCK_TTL_MS = 10 * 60 * 1000
 
 export interface MigrateOptions {
@@ -151,6 +154,18 @@ async function deleteLockRow(
   })
 }
 
+async function assertHoldsLock(
+  client: ClickHouseClient,
+  holder: string,
+  step: string,
+): Promise<void> {
+  if ((await firstLiveHolder(client)) !== holder) {
+    throw new Error(
+      `Lost the migration lock before ${step} (${LOCK_HELD}, or the lock expired); stopping`,
+    )
+  }
+}
+
 async function acquireLock(
   client: ClickHouseClient,
   ttlMs: number,
@@ -178,24 +193,25 @@ export async function migrateToLatest(
   const files = loadFiles(dir)
   await ensureTables(client)
   const holder = await acquireLock(client, lockTtlMs)
+  const result: string[] = []
   try {
     // Read after taking the lock: another runner may have finished meanwhile.
     const applied = await appliedRows(client)
     assertNoDrift(applied, files)
     const done = new Set(applied.map((r) => r.name))
     const pending = files.filter((f) => !done.has(f.name))
-    const result: string[] = []
     for (const file of pending) {
       // Two runners can both think they hold the lock if their inserts race
-      // (the earlier acquired_at can commit later). Re-checking before each
-      // statement makes the loser stop; the DDL is idempotent, so at most one
-      // statement ran twice harmlessly. It also catches an expired lock.
-      if ((await firstLiveHolder(client)) !== holder) {
-        throw new Error(
-          `Lost the migration lock before applying ${file.name} (${LOCK_HELD}, or the lock expired); stopping`,
-        )
-      }
+      // (the earlier acquired_at can commit later), and a lock can expire. So
+      // ownership is re-checked before the statement and again right before
+      // recording it. This narrows the windows but does not close them: a
+      // runner can still lose the lock between a check and the next call. The
+      // DDL is idempotent; the worst case is a statement run twice and,
+      // rarely, a duplicate schema_migrations row, which the runner and
+      // status tolerate (they treat applied names as a set).
+      await assertHoldsLock(client, holder, `applying ${file.name}`)
       await client.command({ query: file.sql })
+      await assertHoldsLock(client, holder, `recording ${file.name}`)
       await client.insert({
         table: "schema_migrations",
         values: [{ name: file.name, checksum: file.checksum }],
@@ -203,10 +219,13 @@ export async function migrateToLatest(
       })
       result.push(file.name)
     }
-    return result
-  } finally {
-    await deleteLockRow(client, holder)
+  } catch (error) {
+    // Cleanup must not hide the original failure.
+    await deleteLockRow(client, holder).catch(() => undefined)
+    throw error
   }
+  await deleteLockRow(client, holder)
+  return result
 }
 
 export async function migrationStatus(
@@ -232,6 +251,8 @@ export async function resetDatabase(
   const { env = process.env, allowNonLocal = false, ...migrate } = options
   assertResetAllowed({ url, env, allowNonLocal })
   const database = databaseFromUrl(url)
+    .replaceAll("\\", "\\\\")
+    .replaceAll("`", "\\`")
   const adminUrl = new URL(url)
   adminUrl.pathname = "/default"
   const admin = createClickHouse(adminUrl.toString())

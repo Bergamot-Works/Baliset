@@ -82,7 +82,7 @@ run = "pnpm exec nx run @baliset/api:typecheck"
 [tasks."test:clickhouse"]
 description = "ClickHouse tests against the local dev database (starts it if needed)"
 depends = ["db:up"]
-run = "CLICKHOUSE_URL=http://baliset:baliset@127.0.0.1:8123 pnpm exec nx run @baliset/clickhouse:test --skip-nx-cache --output-style=static"
+run = "CLICKHOUSE_URL=http://baliset:baliset@127.0.0.1:8123/baliset pnpm exec nx run @baliset/clickhouse:test --skip-nx-cache --output-style=static"
 
 [tasks."test:ingest"]
 description = "test: ingest"
@@ -189,9 +189,12 @@ depends = ["db:up"]
 run = "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec tsx src/cli.ts up"
 
 [tasks."db:migrate:status"]
-description = "Show applied and pending Postgres migrations"
+description = "Show applied and pending Postgres and ClickHouse migrations"
 depends = ["db:up"]
-run = "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec tsx src/cli.ts status"
+run = [
+  "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec tsx src/cli.ts status",
+  "mise run db:migrate:clickhouse:status",
+]
 
 [tasks."db:migrate:clickhouse"]
 description = "Apply pending ClickHouse migrations to the local database"

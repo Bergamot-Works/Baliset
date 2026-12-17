@@ -43,31 +43,45 @@ function lint(sql: string): string[] {
   const trailing = trimmed.endsWith(";") ? 1 : 0
   if (trimmed === "") problems.push("file has no statement")
   if (semicolons - trailing > 0) problems.push("more than one statement")
-  if (
-    /^CREATE\b/i.test(trimmed) &&
-    !/^CREATE\s+(?:(?:MATERIALIZED|TEMPORARY|LIVE|WINDOW)\s+)?(?:TABLE|VIEW|DATABASE|DICTIONARY|FUNCTION)\s+IF\s+NOT\s+EXISTS\s/i.test(
-      trimmed,
-    )
-  ) {
-    problems.push("CREATE without IF NOT EXISTS")
-  }
-  if (
-    /^DROP\b/i.test(trimmed) &&
-    !/^DROP\s+\w+\s+IF\s+EXISTS\s/i.test(trimmed)
-  ) {
-    problems.push("DROP without IF EXISTS")
-  }
-  if (/^ALTER\b/i.test(trimmed)) {
-    for (const m of trimmed.matchAll(
-      /\b(ADD|DROP|MODIFY|RENAME|CLEAR|COMMENT)\s+COLUMN\s+(IF\s+(NOT\s+)?EXISTS\s+)?/gi,
-    )) {
-      const verb = (m[1] ?? "").toUpperCase()
-      const guard = m[2]
-      const wantsNot = verb === "ADD"
-      if (!guard || /NOT/i.test(guard) !== wantsNot) {
-        problems.push(`ALTER ${verb} COLUMN without the right IF [NOT] EXISTS`)
-      }
+  // Allowlist: anything that is not one of these forms fails.
+  if (/^CREATE\b/i.test(trimmed)) {
+    if (
+      !/^CREATE\s+(?:(?:MATERIALIZED|TEMPORARY|LIVE|WINDOW)\s+)?(?:TABLE|VIEW|DATABASE|DICTIONARY|FUNCTION)\s+IF\s+NOT\s+EXISTS\s/i.test(
+        trimmed,
+      )
+    ) {
+      problems.push("CREATE without IF NOT EXISTS")
     }
+  } else if (/^DROP\b/i.test(trimmed)) {
+    if (!/^DROP\s+\w+\s+IF\s+EXISTS\s/i.test(trimmed)) {
+      problems.push("DROP without IF EXISTS")
+    }
+  } else if (/^ALTER\s+TABLE\b/i.test(trimmed)) {
+    const commands = [
+      ...trimmed.matchAll(
+        /\b(ADD|DROP|MODIFY|RENAME|CLEAR|COMMENT|MATERIALIZE|UPDATE|DELETE|DETACH|ATTACH|REPLACE|FREEZE|FETCH|MOVE|APPLY)\s+(\w+)(\s+IF\s+(NOT\s+)?EXISTS\b)?/gi,
+      ),
+    ]
+    if (commands.length === 0) problems.push("ALTER with no known sub-command")
+    for (const m of commands) {
+      const verb = (m[1] ?? "").toUpperCase()
+      const object = (m[2] ?? "").toUpperCase()
+      const guard = m[3]
+      const hasNot = m[4] !== undefined
+      const guardable = ["COLUMN", "INDEX", "PROJECTION", "CONSTRAINT"]
+      let ok = false
+      if (guardable.includes(object)) {
+        if (verb === "ADD") ok = guard !== undefined && hasNot
+        else if (
+          ["DROP", "MODIFY", "RENAME", "CLEAR", "COMMENT"].includes(verb)
+        ) {
+          ok = guard !== undefined && !hasNot
+        }
+      }
+      if (!ok) problems.push(`ALTER ${verb} ${object} is not guarded`)
+    }
+  } else {
+    problems.push("statement is not CREATE/DROP/ALTER with an idempotent guard")
   }
   return problems
 }

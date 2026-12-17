@@ -48,6 +48,12 @@ describe.skipIf(!adminUrl)("migration runner", () => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
   })
 
+  function emptyDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "baliset-lock-"))
+    dirs.push(dir)
+    return dir
+  }
+
   async function fresh(): Promise<TempDatabase> {
     return withTempDatabase()
   }
@@ -107,7 +113,7 @@ describe.skipIf(!adminUrl)("migration runner", () => {
       try {
         const dir = tempSqlDir()
         dirs.push(dir)
-        const [first, second] = names
+        const [first] = names
         await migrateToLatest(t.client, { dir })
         // Edit an applied file and add a new pending one.
         writeFileSync(join(dir, first ?? ""), "-- edited\nSELECT 1\n")
@@ -127,8 +133,10 @@ describe.skipIf(!adminUrl)("migration runner", () => {
         expect(error).toBeInstanceOf(Error)
         const message = (error as Error).message
         expect(message).toContain(first)
-        expect(message).toContain(recorded)
-        expect(message).not.toContain(second ?? "unreachable")
+        expect(message).toContain(recorded ?? "no recorded checksum")
+        expect(message).toContain(
+          readMigrationFiles(dir).find((f) => f.name === first)?.checksum ?? "",
+        )
         expect(await tables(t)).not.toContain("extra")
         expect(await count(t.client, "schema_migrations")).toBe(names.length)
         expect(await count(t.client, "schema_migrations_lock")).toBe(0)
@@ -219,7 +227,7 @@ describe.skipIf(!adminUrl)("migration runner", () => {
       const t = await fresh()
       try {
         await migrateToLatest(t.client, {
-          dir: mkdtempSync(join(tmpdir(), "baliset-lock-")),
+          dir: emptyDir(),
         })
         await t.client.command({
           query:
@@ -235,7 +243,7 @@ describe.skipIf(!adminUrl)("migration runner", () => {
       const t = await fresh()
       try {
         await migrateToLatest(t.client, {
-          dir: mkdtempSync(join(tmpdir(), "baliset-lock-")),
+          dir: emptyDir(),
         })
         await t.client.command({
           query:
@@ -260,23 +268,23 @@ describe.skipIf(!adminUrl)("migration runner", () => {
       try {
         const dir = mkdtempSync(join(tmpdir(), "baliset-slow-"))
         dirs.push(dir)
-        // The first statement outlives the 300 ms lock ttl.
+        // The first statement outlives the 1.5 s lock ttl.
         writeFileSync(
           join(dir, "0001_slow.sql"),
-          "CREATE TABLE IF NOT EXISTS slow ENGINE = MergeTree ORDER BY a AS SELECT sleep(1) AS a",
+          "CREATE TABLE IF NOT EXISTS slow ENGINE = MergeTree ORDER BY a AS SELECT sleep(3) AS a",
         )
         writeFileSync(
           join(dir, "0002_next.sql"),
           "CREATE TABLE IF NOT EXISTS next (a UInt8) ENGINE = MergeTree ORDER BY a",
         )
         await expect(
-          migrateToLatest(t.client, { dir, lockTtlMs: 300 }),
-        ).rejects.toThrow(/Lost the migration lock before applying 0002/)
+          migrateToLatest(t.client, { dir, lockTtlMs: 1500 }),
+        ).rejects.toThrow(/Lost the migration lock before recording 0001/)
         expect(await tables(t)).not.toContain("next")
       } finally {
         await t.dispose()
       }
-    })
+    }, 20_000)
   })
 
   it("reset drops and recreates the database, then migrates", async () => {

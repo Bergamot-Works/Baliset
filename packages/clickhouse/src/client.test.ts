@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { createClickHouse, requireClickHouseUrl } from "./client"
+import { createClickHouse, redactUrl, requireClickHouseUrl } from "./client"
 import { type TempDatabase, withTempDatabase } from "./testing"
 
 // Runs against a real ClickHouse. Set CLICKHOUSE_URL (mise run test:clickhouse
@@ -16,6 +16,30 @@ describe("requireClickHouseUrl", () => {
     expect(
       requireClickHouseUrl({ CLICKHOUSE_URL: "http://u:p@127.0.0.1:8123" }),
     ).toBe("http://u:p@127.0.0.1:8123")
+  })
+})
+
+describe("redactUrl", () => {
+  it("hides user and password", () => {
+    expect(redactUrl("http://baliset:secret@127.0.0.1:8123/baliset")).toBe(
+      "http://***@127.0.0.1:8123/baliset",
+    )
+  })
+
+  it("hides a password-only userinfo", () => {
+    const out = redactUrl("http://:secret@127.0.0.1:8123/baliset")
+    expect(out).not.toContain("secret")
+    expect(out).toBe("http://***@127.0.0.1:8123/baliset")
+  })
+
+  it("leaves a URL without userinfo alone", () => {
+    expect(redactUrl("http://127.0.0.1:8123/baliset")).toBe(
+      "http://127.0.0.1:8123/baliset",
+    )
+  })
+
+  it("throws on an invalid URL without echoing it", () => {
+    expect(() => redactUrl("not a url with secret")).toThrow()
   })
 })
 

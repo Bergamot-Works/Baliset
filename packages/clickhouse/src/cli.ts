@@ -39,6 +39,7 @@ async function main(): Promise<void> {
         applied.length ? `Applied: ${applied.join(", ")}` : "Up to date",
       )
     } else {
+      // status creates the bookkeeping tables if they are missing.
       for (const m of await migrationStatus(client)) {
         console.log(`${m.applied ? "applied" : "pending"}  ${m.name}`)
       }
