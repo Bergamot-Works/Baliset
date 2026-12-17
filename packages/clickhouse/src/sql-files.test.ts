@@ -35,17 +35,33 @@ describe("readMigrationFiles", () => {
     writeFileSync(join(dir, "0001_a.sql"), "SELECT 1")
     writeFileSync(join(dir, "notes.sql"), "SELECT 2")
     expect(() => readMigrationFiles(dir)).toThrow(
-      /Invalid migration file name "notes.sql"/,
+      `Invalid migration file name "notes.sql" in ${dir}: expected NNNN_snake_case.sql`,
     )
   })
 
-  it("rejects a non-sql extension and a directory entry", () => {
+  it("names the offending file for a non-sql extension", () => {
     const dir = tempDir()
     writeFileSync(join(dir, "0001_a.txt"), "x")
-    expect(() => readMigrationFiles(dir)).toThrow(/0001_a.txt/)
-    const dir2 = tempDir()
-    mkdirSync(join(dir2, "0001_a.sql"))
-    expect(() => readMigrationFiles(dir2)).toThrow()
+    expect(() => readMigrationFiles(dir)).toThrow(
+      `Invalid migration file name "0001_a.txt" in ${dir}: expected NNNN_snake_case.sql`,
+    )
+  })
+
+  it("rejects a directory entry with a clear error", () => {
+    const dir = tempDir()
+    mkdirSync(join(dir, "0001_a.sql"))
+    expect(() => readMigrationFiles(dir)).toThrow(
+      `Migration entry "0001_a.sql" in ${dir} is not a regular file (directories and links are not allowed)`,
+    )
+  })
+
+  it("rejects duplicate numeric prefixes", () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, "0001_a.sql"), "SELECT 1")
+    writeFileSync(join(dir, "0001_b.sql"), "SELECT 2")
+    expect(() => readMigrationFiles(dir)).toThrow(
+      `Duplicate migration number 0001: "0001_a.sql" and "0001_b.sql" in ${dir}`,
+    )
   })
 
   it("reads the real migrations in order", () => {

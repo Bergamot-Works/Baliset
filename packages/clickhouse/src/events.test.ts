@@ -58,6 +58,7 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
     })
     await insertEvents(temp.client, [original])
     await insertEvents(temp.client, [retry])
+    expect(await count(temp.client, ev())).toBe(2)
     await optimize()
     const rows = await queryRows<{ received_at: string; v: string }>(
       temp.client,
@@ -77,6 +78,7 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
     const retry = makeEvent({ received_at: "2026-12-10 10:05:00.000" })
     const order = retryFirst ? [retry, original] : [original, retry]
     for (const e of order) await insertEvents(temp.client, [e])
+    expect(await count(temp.client, ev())).toBe(2)
     await optimize()
     const rows = await queryRows<{ received_at: string }>(
       temp.client,
@@ -85,21 +87,43 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
     expect(rows).toEqual([{ received_at: "2026-12-10 10:05:00.000" }])
   })
 
-  describe("retry invariant: a retry must resend identical timestamp, event_name, distinct_id and environment", () => {
+  // Retry invariant (D10): a retry must resend the identical timestamp date
+  // (the sort key uses toDate(timestamp)), event_name, distinct_id and
+  // environment. Anything else is a distinct row. These tests all reuse the
+  // same event_id, so they do not guard event_id being in the sort key; the
+  // overlapping-batch test below does (distinct event_ids stay distinct).
+  describe("retry invariant: a retry must resend identical timestamp date, event_name, distinct_id and environment", () => {
     it("a resend with a different timestamp (different day) is a distinct row", async () => {
       await reset()
       await insertEvents(temp.client, [makeEvent()])
       await insertEvents(temp.client, [
         makeEvent({ timestamp: "2026-12-11 10:00:00.000" }),
       ])
+      expect(await count(temp.client, ev())).toBe(2)
       await optimize()
       expect(await count(temp.client, ev())).toBe(2)
+    })
+
+    it("a resend that differs only in time of day within the same date dedupes", async () => {
+      await reset()
+      await insertEvents(temp.client, [makeEvent()])
+      await insertEvents(temp.client, [
+        makeEvent({
+          timestamp: "2026-12-10 18:30:00.000",
+          received_at: "2026-12-10 18:30:01.000",
+        }),
+      ])
+      expect(await count(temp.client, ev())).toBe(2)
+      await optimize()
+      // The sort key holds toDate(timestamp), not the full timestamp.
+      expect(await count(temp.client, ev())).toBe(1)
     })
 
     it("a resend with a different event_name is a distinct row", async () => {
       await reset()
       await insertEvents(temp.client, [makeEvent()])
       await insertEvents(temp.client, [makeEvent({ event_name: "click" })])
+      expect(await count(temp.client, ev())).toBe(2)
       await optimize()
       expect(await count(temp.client, ev())).toBe(2)
     })
@@ -108,6 +132,7 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
       await reset()
       await insertEvents(temp.client, [makeEvent()])
       await insertEvents(temp.client, [makeEvent({ distinct_id: "u2" })])
+      expect(await count(temp.client, ev())).toBe(2)
       await optimize()
       expect(await count(temp.client, ev())).toBe(2)
     })
@@ -116,6 +141,7 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
       await reset()
       await insertEvents(temp.client, [makeEvent()])
       await insertEvents(temp.client, [makeEvent({ environment: "staging" })])
+      expect(await count(temp.client, ev())).toBe(2)
       await optimize()
       expect(await count(temp.client, ev())).toBe(2)
     })
@@ -128,6 +154,7 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
     const c = makeEvent({ event_id: "00000000-0000-7000-8000-00000000000c" })
     await insertEvents(temp.client, [a, b])
     await insertEvents(temp.client, [b, c])
+    expect(await count(temp.client, ev())).toBe(4)
     await optimize()
     expect(await count(temp.client, ev())).toBe(3)
   })
