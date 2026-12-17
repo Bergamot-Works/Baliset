@@ -16,6 +16,7 @@ const stored = {
   project_id: "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
   received_at: "2026-12-12T10:00:01.000Z",
   plan_version: 1,
+  environment: "production",
 }
 
 const nested = (depth: number): unknown =>
@@ -54,6 +55,11 @@ describe("EventInput", () => {
 
   it("rejects project_id", () => {
     const r = EventInput.safeParse({ ...valid, project_id: stored.project_id })
+    expect(r.success).toBe(false)
+  })
+
+  it("rejects environment", () => {
+    const r = EventInput.safeParse({ ...valid, environment: "production" })
     expect(r.success).toBe(false)
   })
 
@@ -213,6 +219,7 @@ describe("EventInput", () => {
       project_id: stored.project_id,
       received_at: stored.received_at,
       plan_version: 1,
+      environment: stored.environment,
     }
     expect(StoredEvent.safeParse(row).success).toBe(true)
     expect(JSON.stringify(at(1)).length).toBe(MAX_EVENT_BYTES + 1)
@@ -242,7 +249,7 @@ describe("StoredEvent", () => {
     )
   })
 
-  it.each(["project_id", "received_at", "plan_version"])(
+  it.each(["project_id", "received_at", "plan_version", "environment"])(
     "requires %s",
     (key) => {
       const rest: Record<string, unknown> = { ...stored }
@@ -255,6 +262,19 @@ describe("StoredEvent", () => {
     expect(
       StoredEvent.safeParse({ ...stored, project_id: "nope" }).success,
     ).toBe(false)
+  })
+
+  it("accepts a 200-character environment", () => {
+    expect(
+      StoredEvent.safeParse({ ...stored, environment: "x".repeat(200) })
+        .success,
+    ).toBe(true)
+  })
+
+  it.each(["", "x".repeat(201)])("rejects environment %#", (environment) => {
+    expect(StoredEvent.safeParse({ ...stored, environment }).success).toBe(
+      false,
+    )
   })
 
   it("rejects unknown keys", () => {

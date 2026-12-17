@@ -81,5 +81,6 @@ export const StoredEvent = base.extend({
   project_id: z.uuid(),
   received_at: z.iso.datetime({ precision: 3 }),
   plan_version: z.number().int().positive().nullable(),
+  environment: id,
 })
 export type StoredEvent = z.infer<typeof StoredEvent>

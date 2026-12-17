@@ -32,6 +32,7 @@ Two shapes, both in `packages/schema` as Zod schemas with exported JSON Schema.
 | Field          | Type                       | Notes                                                                                            |
 | -------------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
 | `project_id`   | UUID                       | From the API key                                                                                 |
+| `environment`  | string, 1–200 characters   | From the API key (ADR-0003)                                                                      |
 | `received_at`  | RFC 3339 UTC string        | Server clock                                                                                     |
 | `plan_version` | positive integer or `null` | Plan version the event was validated against; `null` when the event name is unplanned (ADR-0002) |
 
