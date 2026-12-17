@@ -40,6 +40,16 @@ describe.skipIf(!adminUrl)("clickhouse client and temp database", () => {
     expect(rows[0]?.v).toMatch(/\S/)
   })
 
+  it("is bound to the temp database", async () => {
+    const client = temp?.client
+    if (!client) throw new Error("database not ready")
+    const result = await client.query({
+      query: "select currentDatabase() as d",
+      format: "JSONEachRow",
+    })
+    expect(await result.json()).toEqual([{ d: temp?.database }])
+  })
+
   it("inserts and reads a row back", async () => {
     const client = temp?.client
     if (!client) throw new Error("database not ready")
@@ -57,6 +67,21 @@ describe.skipIf(!adminUrl)("clickhouse client and temp database", () => {
       format: "JSONEachRow",
     })
     expect(await result.json()).toEqual([{ id: 1, name: "one" }])
+
+    const admin = createClickHouse(adminUrl ?? "")
+    try {
+      const tables = await admin.query({
+        query: "select database from system.tables where name = 't'",
+        format: "JSONEachRow",
+      })
+      const found = (await tables.json<{ database: string }>()).map(
+        (r) => r.database,
+      )
+      expect(found).toContain(temp?.database)
+      expect(found).not.toContain("baliset")
+    } finally {
+      await admin.close()
+    }
   })
 
   it("drops the database on dispose", async () => {

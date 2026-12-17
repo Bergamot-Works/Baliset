@@ -17,14 +17,20 @@ export async function withTempDatabase(
 ): Promise<TempDatabase> {
   const database = `baliset_test_${randomUUID().replaceAll("-", "")}`
   const admin = createClickHouse(adminUrl)
+  const drop = () =>
+    admin.command({ query: `DROP DATABASE IF EXISTS \`${database}\`` })
   let client: ClickHouseClient | undefined
   try {
-    await admin.command({ query: `CREATE DATABASE ${database}` })
+    await admin.command({ query: `CREATE DATABASE \`${database}\`` })
     const url = new URL(adminUrl)
     url.pathname = `/${database}`
     client = createClickHouse(url.toString())
   } catch (error) {
-    await admin.close()
+    try {
+      await drop()
+    } finally {
+      await admin.close()
+    }
     throw error
   }
   const connected = client
@@ -34,9 +40,12 @@ export async function withTempDatabase(
     async dispose() {
       try {
         await connected.close()
-        await admin.command({ query: `DROP DATABASE IF EXISTS ${database}` })
       } finally {
-        await admin.close()
+        try {
+          await drop()
+        } finally {
+          await admin.close()
+        }
       }
     },
   }
