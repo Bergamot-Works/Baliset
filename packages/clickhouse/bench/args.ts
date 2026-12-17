@@ -25,6 +25,8 @@ export interface CliConfig {
   queryTimeoutSeconds: number
   insertConcurrency: number
   orderSeed: string
+  queryMaxMemoryBytes: number
+  help: boolean
   dropAfter: boolean
   params: Partial<GeneratorParams>
 }
@@ -52,6 +54,32 @@ function num(value: string | undefined, name: string): number | undefined {
   return n
 }
 
+export const USAGE = `Usage: run.ts [generate-and-load|run|all|clean] [options]
+
+Options: --rows --seed --database --url --out --modes --candidates --states
+  --warm-runs --query-timeout (s) --query-max-memory (bytes, default 5000000000)
+  --batch-size --insert-concurrency --order-seed --projects --environments
+  --event-names --users --days --start-date --link-density --retry-share
+  --funnel-share --returning-share --drop-after --help
+
+--drop-after drops the benchmark database only after a fully successful run,
+never after a failure (so a failed run can be inspected).
+
+Node heap: for --batch-size 1000000 or more, start with
+NODE_OPTIONS=--max-old-space-size=8192; a warning is printed when the heap
+limit is below 8 GiB.`
+
+// Warning for large batches on a small Node heap, or null.
+export function heapWarning(
+  batchSize: number,
+  heapLimit: number,
+): string | null {
+  if (batchSize >= 1_000_000 && heapLimit < 8 * 2 ** 30) {
+    return `Warning: --batch-size ${batchSize} with a Node heap limit of ${(heapLimit / 2 ** 30).toFixed(1)} GiB; use NODE_OPTIONS=--max-old-space-size=8192`
+  }
+  return null
+}
+
 export function parseCli(
   argv: string[],
   env: Record<string, string | undefined> = process.env,
@@ -72,6 +100,8 @@ export function parseCli(
       "query-timeout": { type: "string" },
       "insert-concurrency": { type: "string" },
       "order-seed": { type: "string" },
+      "query-max-memory": { type: "string" },
+      help: { type: "boolean" },
       "drop-after": { type: "boolean" },
       projects: { type: "string" },
       environments: { type: "string" },
@@ -127,6 +157,9 @@ export function parseCli(
       num(values["insert-concurrency"], "insert-concurrency") ?? 1,
     ),
     orderSeed: values["order-seed"] ?? "",
+    queryMaxMemoryBytes:
+      num(values["query-max-memory"], "query-max-memory") ?? 5_000_000_000,
+    help: values.help ?? false,
     queryTimeoutSeconds: num(values["query-timeout"], "query-timeout") ?? 600,
     dropAfter: values["drop-after"] ?? false,
     params,

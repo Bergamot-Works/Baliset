@@ -61,6 +61,10 @@ export interface RunOptions {
   warmRuns: number
   /** Per-query max_execution_time in seconds. */
   queryTimeoutSeconds?: number
+  /** Per-query max_memory_usage in bytes. */
+  queryMaxMemoryBytes?: number
+  /** Replaces the query_log reader (tests). */
+  attachLogs?: typeof attachQueryLog
   /** Mixed into the seed of the random execution order; recorded. */
   orderSeed?: string
   /** Called with the partial report after each candidate and state. */
@@ -69,6 +73,7 @@ export interface RunOptions {
 }
 
 export const DEFAULT_QUERY_TIMEOUT_SECONDS = 600
+export const DEFAULT_QUERY_MAX_MEMORY_BYTES = 5_000_000_000
 
 export interface Measurement {
   candidate: CandidateName
@@ -115,6 +120,10 @@ export interface BenchReport {
   notes: string[]
   coldCaches: readonly string[]
   queryTimeoutSeconds: number
+  queryMaxMemoryBytes: number
+  warmRuns: number
+  /** Set when attaching query_log numbers failed. */
+  timingsError?: string
   specs: QuerySpec[]
   tables: Record<string, TableStat[]>
   mergeWaits: Record<string, MergeWait>
@@ -163,6 +172,28 @@ export async function computeExpected(
   return expected
 }
 
+// Rows and active parts of every candidate must equal what the load recorded
+// (merges are stopped, so nothing may have changed).
+export function unmergedMismatches(
+  atLoad: readonly TableStat[],
+  now: readonly TableStat[],
+  tables: readonly string[],
+): string[] {
+  const problems: string[] = []
+  for (const t of tables) {
+    const was = atLoad.find((s) => s.table === t)
+    const is = now.find((s) => s.table === t)
+    if (!was || !is) {
+      problems.push(`${t}: missing`)
+    } else if (was.rows !== is.rows || was.parts !== is.parts) {
+      problems.push(
+        `${t}: ${is.rows} rows in ${is.parts} parts, load recorded ${was.rows} rows in ${was.parts} parts`,
+      )
+    }
+  }
+  return problems
+}
+
 function describe(result: QueryResult): string {
   const text = JSON.stringify(result)
   return text.length > 400 ? `${text.slice(0, 400)}...` : text
@@ -206,6 +237,9 @@ export async function runBenchmark(
 ): Promise<BenchReport> {
   const { database, warmRuns } = options
   const timeout = options.queryTimeoutSeconds ?? DEFAULT_QUERY_TIMEOUT_SECONDS
+  const maxMemory =
+    options.queryMaxMemoryBytes ?? DEFAULT_QUERY_MAX_MEMORY_BYTES
+  const attachLogs = options.attachLogs ?? attachQueryLog
   const log = options.log ?? (() => undefined)
   assertBenchDatabase(database)
   const candidates: Candidate[] = CANDIDATES.filter((c) =>
@@ -238,6 +272,8 @@ export async function runBenchmark(
     notes: NOTES,
     coldCaches: COLD_CACHES,
     queryTimeoutSeconds: timeout,
+    queryMaxMemoryBytes: maxMemory,
+    warmRuns,
     specs,
     tables: {},
     mergeWaits: {},
@@ -247,7 +283,7 @@ export async function runBenchmark(
   }
   const sampleOf = (m: Measurement) => [...(m.cold ? [m.cold] : []), ...m.warm]
   const finishTimings = async () => {
-    await attachQueryLog(client, runId, measurements.flatMap(sampleOf))
+    await attachLogs(client, runId, measurements.flatMap(sampleOf))
     for (const m of measurements) {
       m.medianWarmQueryMs = median(
         m.warm.map((x) => x.queryDurationMs ?? Number.NaN),
@@ -272,6 +308,18 @@ export async function runBenchmark(
       options.states.includes(st),
     )) {
       if (state === "unmerged") {
+        if (report.load && report.load.retryRows > 0) {
+          const problems = unmergedMismatches(
+            report.load.stats,
+            await tableStats(client, database),
+            candidates.map((c) => c.name),
+          )
+          if (problems.length) {
+            throw new Error(
+              `The unmerged state no longer matches the load (${problems.join("; ")}); ClickHouse may have restarted or merged parts; re-run generate-and-load`,
+            )
+          }
+        }
         const duplicated = (await tableStats(client, database)).some(
           (t) =>
             candidates.some((c) => c.name === t.table) && t.rows > truthRows,
@@ -341,7 +389,7 @@ export async function runBenchmark(
           order,
           sql,
         }
-        const m = await measure(client, sql, next, warmRuns, timeout)
+        const m = await measure(client, sql, next, warmRuns, timeout, maxMemory)
         if (!m.ok) {
           measurements.push({
             ...base,
@@ -394,7 +442,12 @@ export async function runBenchmark(
     // Keep what was gathered so far; complete stays false.
     report.error = error instanceof Error ? error.message : String(error)
     try {
-      await progress(true)
+      await finishTimings()
+    } catch (timingError) {
+      report.timingsError = `server-side timings are missing: ${timingError instanceof Error ? timingError.message : String(timingError)}`
+    }
+    try {
+      await options.onProgress?.(report)
     } catch {
       // The original error is the one that matters.
     }
@@ -436,6 +489,7 @@ export function renderMarkdown(report: BenchReport): string {
     `- Date: ${env.capturedAt}`,
     `- Harness commit: ${env.harnessCommit ?? "unknown"}${env.harnessDirty ? " (uncommitted changes in the working tree)" : ""}`,
     ...(report.error ? [`- Error: ${report.error}`] : []),
+    ...(report.timingsError ? [`- ${report.timingsError}`] : []),
     `- Execution order seed: ${JSON.stringify(report.orderSeed)} (with the run seed)`,
     `- ClickHouse server: ${env.clickhouseVersion}, ${srv.logicalCores ?? "?"} logical cores, ${gib(srv.osMemoryTotalBytes)} GiB OS memory, max_threads ${srv.settings["max_threads"] ?? "?"}`,
     `- Client host (not the server): ${env.clientHost.cpuModel}, ${env.clientHost.cpuCores} cores, ${gib(env.clientHost.totalMemoryBytes)} GiB, ${env.clientHost.platform} ${env.clientHost.release} ${env.clientHost.arch}`,
@@ -444,7 +498,7 @@ export function renderMarkdown(report: BenchReport): string {
       ? `- Loaded: ${load.uniqueEvents} unique events, ${load.retryRows} retry rows, ${load.links} link rows, ${load.distinctUsers} distinct users generated (of ${report.params.users} requested), batch size ${load.batchSize}, insert concurrency ${load.insertConcurrency}, peak server memory per insert ${mb(Math.max(0, ...Object.values(load.peakInsertMemoryBytes)))} MiB`
       : "- Loaded: unknown",
     `- Identity dictionary: ${report.dictionary.layout}, ${report.dictionary.elementCount} elements, ${report.dictionary.bytesAllocated} bytes allocated`,
-    `- Cold run: ${report.coldCaches.join("; ")} (OS page cache not dropped); warm: median of ${report.measurements.find((m) => m.cold)?.warm.length ?? 0} runs; per-query max_execution_time ${report.queryTimeoutSeconds} s`,
+    `- Cold run: ${report.coldCaches.join("; ")} (OS page cache not dropped); warm: median of ${report.measurements.find((m) => m.cold)?.warm.length ?? 0} runs; ${report.warmRuns} warm runs configured; per-query max_execution_time ${report.queryTimeoutSeconds} s, max_memory_usage ${report.queryMaxMemoryBytes} bytes`,
     ...Object.entries(report.mergeWaits).map(
       ([state, w]) =>
         `- Merge wait before ${state}: ${w.waitedMs} ms, ${w.polls} polls`,

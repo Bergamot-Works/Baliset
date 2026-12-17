@@ -481,9 +481,22 @@ const OPTIMIZE_ATTEMPTS = 6
 // lock until the wait timed out. Without optimize_throw_if_noop the server
 // reports success in that case, which could leave a table unmerged.
 const CANNOT_ASSIGN_OPTIMIZE = "388"
+const MEMORY_LIMIT_EXCEEDED = "241"
+
+// Memory errors and dropped sockets are retried once, after waiting for merges.
+export function isTransientOptimizeError(error: unknown): boolean {
+  if (error instanceof ClickHouseError) {
+    return error.code === MEMORY_LIMIT_EXCEEDED
+  }
+  return (
+    error instanceof Error &&
+    /socket|ECONNRESET|hang up|ETIMEDOUT/i.test(error.message)
+  )
+}
 
 // "Settled": merges on, then OPTIMIZE FINAL so duplicates are merged away.
-// Retries when OPTIMIZE could not run, and verifies the result.
+// One table at a time, waiting for merges between tables; retries when
+// OPTIMIZE could not run, and verifies the result.
 export async function settle(
   client: ClickHouseClient,
   database: string,
@@ -495,19 +508,30 @@ export async function settle(
     await client.command({
       query: `SYSTEM START MERGES ${q(database)}.${q(t)}`,
     })
+    let transientRetried = false
     for (let attempt = 1; ; attempt++) {
       try {
         await client.command({
           query: `OPTIMIZE TABLE ${q(database)}.${q(t)} FINAL`,
-          clickhouse_settings: { optimize_throw_if_noop: 1 },
+          clickhouse_settings: {
+            optimize_throw_if_noop: 1,
+            optimize_skip_merged_partitions: 1,
+          },
         })
         break
       } catch (error) {
-        if (
-          !(error instanceof ClickHouseError) ||
-          error.code !== CANNOT_ASSIGN_OPTIMIZE
-        ) {
-          throw error
+        const noop =
+          error instanceof ClickHouseError &&
+          error.code === CANNOT_ASSIGN_OPTIMIZE
+        if (!noop && !isTransientOptimizeError(error)) throw error
+        if (!noop) {
+          if (transientRetried) {
+            throw new Error(
+              `OPTIMIZE TABLE ${t} FINAL failed twice (memory or connection error); free server memory or lower --batch-size and re-run generate-and-load: ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            )
+          }
+          transientRetried = true
         }
         await waitForMerges(client, database)
         // Already a single part per partition: nothing left to do.
@@ -515,14 +539,14 @@ export async function settle(
         if (!settledProblems(stats, [t]).length) break
         if (attempt >= OPTIMIZE_ATTEMPTS) {
           throw new Error(
-            `OPTIMIZE TABLE ${t} FINAL could not run after ${attempt} attempts: ${error.message}`,
+            `OPTIMIZE TABLE ${t} FINAL could not run after ${attempt} attempts: ${error instanceof Error ? error.message : String(error)}`,
             { cause: error },
           )
         }
       }
     }
+    await waitForMerges(client, database)
   }
-  await waitForMerges(client, database)
   assertSettled(await tableStats(client, database), tables, check.expectedRows)
 }
 

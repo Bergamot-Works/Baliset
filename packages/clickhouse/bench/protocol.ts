@@ -145,6 +145,7 @@ export async function timedQuery(
   sql: string,
   comment: string,
   timeoutSeconds: number,
+  maxMemoryBytes: number,
 ): Promise<Timed> {
   const started = performance.now()
   const result = await client.query({
@@ -153,6 +154,7 @@ export async function timedQuery(
     clickhouse_settings: {
       log_comment: comment,
       max_execution_time: timeoutSeconds,
+      max_memory_usage: String(maxMemoryBytes),
     },
   })
   const rows = await result.json<Record<string, unknown>>()
@@ -202,13 +204,23 @@ export async function measure(
   next: () => string,
   warmRuns: number,
   timeoutSeconds: number,
+  maxMemoryBytes: number,
 ): Promise<Measured> {
   try {
     await dropCaches(client)
-    const cold = await timedQuery(client, sql, next(), timeoutSeconds)
+    const cold = await timedQuery(
+      client,
+      sql,
+      next(),
+      timeoutSeconds,
+      maxMemoryBytes,
+    )
     const warm: Sample[] = []
     for (let i = 0; i < warmRuns; i++) {
-      warm.push((await timedQuery(client, sql, next(), timeoutSeconds)).sample)
+      warm.push(
+        (await timedQuery(client, sql, next(), timeoutSeconds, maxMemoryBytes))
+          .sample,
+      )
     }
     return { ok: true, rows: cold.rows, cold: cold.sample, warm }
   } catch (error) {

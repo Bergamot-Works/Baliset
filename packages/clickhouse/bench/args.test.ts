@@ -16,6 +16,10 @@ describe("cli arguments", () => {
     expect(cfg.warmRuns).toBe(3)
     expect(cfg.queryTimeoutSeconds).toBe(600)
     expect(cfg.insertConcurrency).toBe(1)
+    expect(cfg.queryMaxMemoryBytes).toBe(5_000_000_000)
+    expect(
+      parseCli(["--query-max-memory", "1000"], {}).queryMaxMemoryBytes,
+    ).toBe(1000)
     expect(cfg.orderSeed).toBe("")
     expect(
       parseCli(["--order-seed", "x", "--insert-concurrency", "2"], {}),

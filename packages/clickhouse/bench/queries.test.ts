@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import type { ClickHouseClient } from "@clickhouse/client"
 import { describe, expect, it } from "vitest"
 
+import { heapWarning, USAGE } from "./args"
 import {
   candidateDdl,
   CANDIDATES,
@@ -15,6 +16,7 @@ import { benchTargets, resolveParams } from "./generator"
 import {
   assertBenchDatabase,
   insertRows,
+  isTransientOptimizeError,
   scrubPassword,
   settledProblems,
   type TableStat,
@@ -27,7 +29,7 @@ import {
   lit,
   READ_MODES,
 } from "./queries"
-import { seededShuffle } from "./runner"
+import { seededShuffle, unmergedMismatches } from "./runner"
 
 const specs = benchSpecs(benchTargets(resolveParams({ rows: 100 })))
 const k1 = CANDIDATES[0]
@@ -232,5 +234,56 @@ describe("execution order seed", () => {
     expect(seededShuffle(items, 1, "a:settled")).not.toEqual(
       seededShuffle(items, 1, "b:settled"),
     )
+  })
+})
+
+describe("unmerged state check", () => {
+  const stat = (table: string, rows: number, parts: number): TableStat => ({
+    table,
+    rows,
+    parts,
+    compressedBytes: 1,
+    uncompressedBytes: 1,
+    partitions: 3,
+    maxPartsPerPartition: parts,
+  })
+  it("passes when rows and parts equal the load", () => {
+    expect(
+      unmergedMismatches([stat("a", 10, 6)], [stat("a", 10, 6)], ["a"]),
+    ).toEqual([])
+  })
+  it("reports merged, changed and missing tables", () => {
+    const problems = unmergedMismatches(
+      [stat("a", 10, 6), stat("b", 10, 6), stat("c", 10, 6)],
+      [stat("a", 10, 3), stat("b", 9, 6)],
+      ["a", "b", "c"],
+    )
+    expect(problems).toHaveLength(3)
+    expect(problems[0]).toMatch(
+      /a: 10 rows in 3 parts, load recorded 10 rows in 6 parts/,
+    )
+    expect(problems[2]).toMatch(/c: missing/)
+  })
+})
+
+describe("cli help and heap warning", () => {
+  it("warns for large batches on a small heap only", () => {
+    expect(heapWarning(1_000_000, 4 * 2 ** 30)).toMatch(
+      /max-old-space-size=8192/,
+    )
+    expect(heapWarning(1_000_000, 16 * 2 ** 30)).toBeNull()
+    expect(heapWarning(500_000, 2 * 2 ** 30)).toBeNull()
+  })
+  it("documents drop-after and the heap advice", () => {
+    expect(USAGE).toContain("only after a fully successful run")
+    expect(USAGE).toContain("--max-old-space-size=8192")
+    expect(USAGE).toContain("--query-max-memory")
+  })
+})
+
+describe("optimize retry classification", () => {
+  it("treats socket errors as transient and others not", () => {
+    expect(isTransientOptimizeError(new Error("socket hang up"))).toBe(true)
+    expect(isTransientOptimizeError(new Error("syntax error"))).toBe(false)
   })
 })

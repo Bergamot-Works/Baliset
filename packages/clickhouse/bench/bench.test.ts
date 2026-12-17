@@ -206,6 +206,9 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     expect(report.load?.batchSize).toBe(params.batchSize)
     expect(report.load?.insertConcurrency).toBe(1)
     expect(report.orderSeed).toBe("")
+    expect(report.warmRuns).toBe(1)
+    expect(report.queryTimeoutSeconds).toBe(600)
+    expect(report.queryMaxMemoryBytes).toBe(5_000_000_000)
     const peaks = Object.values(report.load?.peakInsertMemoryBytes ?? {})
     expect(peaks.length).toBeGreaterThanOrEqual(CANDIDATE_NAMES.length + 1)
     expect(Math.min(...peaks)).toBeGreaterThan(0)
@@ -262,12 +265,44 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
       () => `${newRunId()}:${n++}`,
       1,
       0.1,
+      5_000_000_000,
     )
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error).toMatch(/TIMEOUT_EXCEEDED/)
     await expect(
-      measure(client, "SELECT nonsense(", () => "x:0", 0, 5),
+      measure(client, "SELECT nonsense(", () => "x:0", 0, 5, 5_000_000_000),
     ).rejects.toThrow()
+  })
+
+  it("turns a memory-limit error into an explicit error entry", async () => {
+    const result = await measure(
+      client,
+      "SELECT groupArray(number) FROM numbers(10000000) FORMAT Null",
+      () => `${newRunId()}:m`,
+      0,
+      60,
+      1_000_000,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/MEMORY_LIMIT_EXCEEDED/)
+  })
+
+  it("still records the error when attaching timings fails", async () => {
+    const seen: BenchReport[] = []
+    await expect(
+      runBenchmark(client, params, {
+        ...options,
+        database: "baliset_bench_test_does_not_exist",
+        attachLogs: () => Promise.reject(new Error("query_log unavailable")),
+        onProgress: (r) => {
+          seen.push(structuredClone(r))
+        },
+      }),
+    ).rejects.toThrow()
+    const last = seen.at(-1)
+    expect(last?.complete).toBe(false)
+    expect(last?.error).toBeTruthy()
+    expect(last?.timingsError).toMatch(/query_log unavailable/)
   })
 
   it("records a failed run with complete=false and the error", async () => {
@@ -310,13 +345,22 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     ])
   })
 
-  it("fails the run when a candidate lost rows", async () => {
+  it("fails the unmerged state when the tables no longer match the load", async () => {
+    // Settled tables (earlier test) no longer match what the load recorded.
+    await expect(
+      runBenchmark(client, params, { ...options, states: ["unmerged"] }),
+    ).rejects.toThrow(/re-run generate-and-load/)
+  }, 120_000)
+
+  it("fails the run when a candidate lost rows (lightweight delete keeps masked rows in the part, so either check may fire)", async () => {
     await client.command({
       query: `DELETE FROM \`${database}\`.\`events_k2\` WHERE event_name = 'page_view' SETTINGS mutations_sync = 2`,
     })
     await expect(
       runBenchmark(client, params, { ...options, states: ["settled"] }),
-    ).rejects.toThrow(/not settled: events_k2: \d+ rows, expected 4000/)
+    ).rejects.toThrow(
+      /not settled: events_k2: \d+ rows, expected 4000|Ground-truth mismatch: candidate=events_k2/,
+    )
   }, 120_000)
 
   it("fails the ground-truth check when a candidate has the right row count but wrong content", async () => {

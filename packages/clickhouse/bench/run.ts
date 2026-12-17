@@ -1,7 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs"
+// Benchmark CLI. For --batch-size 1000000 or more set
+// NODE_OPTIONS=--max-old-space-size=8192 (a warning is printed otherwise).
+// --drop-after only drops the database after a fully successful run.
+import { getHeapStatistics } from "node:v8"
 
 import { redactUrl } from "../src/client"
-import { parseCli } from "./args"
+import { heapWarning, parseCli, USAGE } from "./args"
 import { resolveParams } from "./generator"
 import {
   cleanBenchDatabases,
@@ -16,6 +20,10 @@ import { outputPaths, renderMarkdown, runBenchmark } from "./runner"
 
 async function main(): Promise<void> {
   const config = parseCli(process.argv.slice(2))
+  if (config.help) {
+    console.log(USAGE)
+    return
+  }
   if (!config.url) throw new Error("CLICKHOUSE_URL is not set (or pass --url)")
   console.log(`ClickHouse: ${redactUrl(config.url)}`)
   const client = createBenchClient(config.url)
@@ -26,6 +34,7 @@ async function main(): Promise<void> {
       console.log(`Dropped: ${dropped.join(", ") || "(none)"}`)
       return
     }
+    let succeeded = false
     try {
       let params
       if (config.command === "run") {
@@ -33,6 +42,11 @@ async function main(): Promise<void> {
       } else {
         params = resolveParams(config.params)
         console.log(`Generator parameters: ${JSON.stringify(params)}`)
+        const warning = heapWarning(
+          params.batchSize,
+          getHeapStatistics().heap_size_limit,
+        )
+        if (warning) console.warn(warning)
         let summary
         try {
           summary = await loadBench(
@@ -55,7 +69,10 @@ async function main(): Promise<void> {
         console.log(
           `Loaded ${summary.uniqueEvents} unique events, ${summary.retryRows} retry rows, ${summary.links} links into ${summary.database}`,
         )
-        if (config.command === "generate-and-load") return
+        if (config.command === "generate-and-load") {
+          succeeded = true
+          return
+        }
       }
       let paths: ReturnType<typeof outputPaths> | undefined
       const report = await runBenchmark(client, params, {
@@ -66,6 +83,7 @@ async function main(): Promise<void> {
         warmRuns: config.warmRuns,
         orderSeed: config.orderSeed,
         queryTimeoutSeconds: config.queryTimeoutSeconds,
+        queryMaxMemoryBytes: config.queryMaxMemoryBytes,
         log,
         // Written after each candidate and state; complete is false until the end.
         onProgress: (partial) => {
@@ -79,8 +97,11 @@ async function main(): Promise<void> {
       writeFileSync(paths.markdown, markdown)
       console.log(markdown)
       console.log(`Wrote ${paths.json} and ${paths.markdown}`)
+      succeeded = true
     } finally {
-      if (config.dropAfter) await dropBenchDatabase(client, config.database)
+      if (config.dropAfter && succeeded) {
+        await dropBenchDatabase(client, config.database)
+      }
     }
   } finally {
     await client.close()
