@@ -230,6 +230,9 @@ importers:
 
   packages/clickhouse:
     dependencies:
+      '@baliset/schema':
+        specifier: workspace:*
+        version: link:../schema
       '@clickhouse/client':
         specifier: ^1.26.0
         version: 1.26.0

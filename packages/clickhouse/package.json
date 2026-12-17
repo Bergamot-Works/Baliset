@@ -10,6 +10,7 @@
     ]
   },
   "dependencies": {
+    "@baliset/schema": "workspace:*",
     "@clickhouse/client": "^1.26.0"
   },
   "devDependencies": {
