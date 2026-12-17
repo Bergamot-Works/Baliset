@@ -79,6 +79,11 @@ run = "pnpm exec nx run @baliset/api:lint"
 description = "typecheck: api"
 run = "pnpm exec nx run @baliset/api:typecheck"
 
+[tasks."test:clickhouse"]
+description = "ClickHouse tests against the local dev database (starts it if needed)"
+depends = ["db:up"]
+run = "CLICKHOUSE_URL=http://baliset:baliset@127.0.0.1:8123 pnpm exec nx run @baliset/clickhouse:test --skip-nx-cache --output-style=static"
+
 [tasks."test:ingest"]
 description = "test: ingest"
 run = "pnpm exec nx run @baliset/ingest:test"

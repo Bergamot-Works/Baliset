@@ -1,0 +1,18 @@
+{
+  "name": "@baliset/clickhouse",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "nx": {
+    "tags": [
+      "type:package"
+    ]
+  },
+  "dependencies": {
+    "@clickhouse/client": "^1.26.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}
