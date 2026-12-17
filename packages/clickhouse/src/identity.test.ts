@@ -103,6 +103,47 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
     expect(await count(temp.client, `${db()}.identity_links`)).toBe(0)
   })
 
+  it("creates no link for a self-link (anonymous_id equals distinct_id)", async () => {
+    await reset()
+    await insertEvents(temp.client, [
+      link("a1", "a1", "2026-12-10 10:00:00.000"),
+    ])
+    expect(await count(temp.client, `${db()}.events`)).toBe(1)
+    expect(await count(temp.client, `${db()}.identity_links`)).toBe(0)
+  })
+
+  it("pre-login self-id events resolve to the user once the login link arrives", async () => {
+    await reset()
+    await insertEvents(temp.client, [
+      makeEvent({
+        event_id: newEventId(),
+        event_name: "pre_login",
+        anonymous_id: "a2",
+        distinct_id: "a2",
+        timestamp: "2026-12-10 09:00:00.000",
+      }),
+      link("a2", "u2", "2026-12-10 09:05:00.000"),
+    ])
+    expect(await mapping("a2")).toEqual([
+      {
+        anonymous_id: "a2",
+        distinct_id: "u2",
+        conflicting_ids: 0,
+        conflicting_events: 0,
+      },
+    ])
+    const rows = await queryRows<{ resolved: string }>(
+      temp.client,
+      `SELECT coalesce(m.distinct_id, e.distinct_id) AS resolved
+       FROM ${db()}.events AS e
+       LEFT JOIN ${db()}.identity_mapping AS m
+         ON e.project_id = m.project_id AND e.anonymous_id = m.anonymous_id
+       WHERE e.event_name = 'pre_login'
+       SETTINGS join_use_nulls = 1`,
+    )
+    expect(rows).toEqual([{ resolved: "u2" }])
+  })
+
   it("an override suppresses one link without deleting anything", async () => {
     await reset()
     await insertEvents(temp.client, [
@@ -188,8 +229,8 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
   })
 
   describe("resolving the distinct id of an event through identity_mapping", () => {
-    // Mapped row: anonymous_id a1 (linked to u1), no distinct_id of its own.
-    // Unmapped row: no anonymous_id, distinct_id u5. Neither creates a link.
+    // Pre-login events send distinct_id = anonymous_id (a self-link, ignored).
+    // a1 is later linked to u1; a9 is never linked; u5 has no anonymous_id.
     async function seed(): Promise<void> {
       await reset()
       await insertEvents(temp.client, [
@@ -198,7 +239,14 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
           event_id: newEventId(),
           event_name: "resolve_me",
           anonymous_id: "a1",
-          distinct_id: "",
+          distinct_id: "a1",
+          timestamp: "2026-12-10 09:00:00.000",
+        }),
+        makeEvent({
+          event_id: newEventId(),
+          event_name: "resolve_me",
+          anonymous_id: "a9",
+          distinct_id: "a9",
           timestamp: "2026-12-10 12:00:00.000",
         }),
         makeEvent({
@@ -227,7 +275,8 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
     it("falls back to the event's own distinct_id with join_use_nulls = 1", async () => {
       await seed()
       expect(await resolve("join_use_nulls = 1")).toEqual([
-        { event_distinct_id: "", resolved: "u1" },
+        { event_distinct_id: "a1", resolved: "u1" },
+        { event_distinct_id: "a9", resolved: "a9" },
         { event_distinct_id: "u5", resolved: "u5" },
       ])
     })
@@ -237,7 +286,8 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
       // Default LEFT JOIN fills unmatched String columns with '', not NULL, so
       // coalesce never falls back. ANY LEFT JOIN behaves the same way.
       expect(await resolve("join_use_nulls = 0")).toEqual([
-        { event_distinct_id: "", resolved: "u1" },
+        { event_distinct_id: "a1", resolved: "u1" },
+        { event_distinct_id: "a9", resolved: "" },
         { event_distinct_id: "u5", resolved: "" },
       ])
     })
