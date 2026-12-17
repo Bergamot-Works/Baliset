@@ -13,3 +13,13 @@ export function requireClickHouseUrl(
   if (!url) throw new Error("CLICKHOUSE_URL is not set")
   return url
 }
+
+// Safe to print: the userinfo (credentials) is replaced.
+export function redactUrl(url: string): string {
+  const parsed = new URL(url)
+  if (parsed.username || parsed.password) {
+    parsed.username = "***"
+    parsed.password = ""
+  }
+  return parsed.toString()
+}

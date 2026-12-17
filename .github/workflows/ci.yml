@@ -51,7 +51,7 @@ jobs:
       # CI never needs Nx Cloud; the cache is optional.
       NX_NO_CLOUD: "true"
       DATABASE_URL: postgres://baliset:baliset@127.0.0.1:5432/baliset
-      CLICKHOUSE_URL: http://baliset:baliset@127.0.0.1:8123
+      CLICKHOUSE_URL: http://baliset:baliset@127.0.0.1:8123/baliset
       NX_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       NX_HEAD: ${{ github.sha }}
     steps:
@@ -62,5 +62,7 @@ jobs:
       - uses: jdx/mise-action@v5
       - run: mise run setup
       - run: mise run check:affected
+      # Migrations must apply cleanly to an empty ClickHouse, twice.
+      - run: mise run db:clickhouse:check
       # Generated DB types must match the migrations.
       - run: mise run db:types:check

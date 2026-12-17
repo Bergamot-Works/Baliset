@@ -13,6 +13,7 @@
     "@clickhouse/client": "^1.26.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.16"
   }
 }
