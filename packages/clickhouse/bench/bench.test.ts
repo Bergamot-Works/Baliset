@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { CANDIDATE_NAMES, TRUTH_TABLE } from "./candidates"
 import { benchTargets, type GeneratorParams, resolveParams } from "./generator"
 import {
+  assertPartsWithinLimit,
   cleanBenchDatabases,
   createBenchClient,
   dictionaryCredentials,
@@ -13,8 +14,10 @@ import {
   loadBench,
   type LoadSummary,
   readParams,
+  waitForMerges,
 } from "./loader"
 import { collectOracleData, oracleResult } from "./oracle"
+import { measure, newRunId } from "./protocol"
 import { benchSpecs, normalize, sameResult } from "./queries"
 import {
   type BenchReport,
@@ -42,6 +45,7 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
   let client: ClickHouseClient
   let summary: LoadSummary
   let report: BenchReport
+  let progress: { complete: boolean; measurements: number }[] = []
   const options = {
     database,
     candidates: CANDIDATE_NAMES,
@@ -108,7 +112,16 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
   })
 
   it("every candidate, mode and query equals the ground truth, in both merge states", async () => {
-    report = await runBenchmark(client, params, options)
+    progress = []
+    report = await runBenchmark(client, params, {
+      ...options,
+      onProgress: (r) => {
+        progress.push({
+          complete: r.complete,
+          measurements: r.measurements.length,
+        })
+      },
+    })
     const expectedCount =
       CANDIDATE_NAMES.length * 3 * 2 * (specs.length - 2 + 2 * 3)
     expect(report.measurements).toHaveLength(expectedCount)
@@ -123,6 +136,17 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
   it("shows unmerged none over-counting, while FINAL and LIMIT 1 BY stay exact", () => {
     const over = report.measurements.filter((m) => m.check === "overcount")
     expect(over.some((m) => m.query === "trend_env")).toBe(true)
+    // K2 has no environment in its key; the all-environments count is checked too.
+    expect(
+      over.some(
+        (m) => m.query === "trend_allenv" && m.candidate === "events_k2",
+      ),
+    ).toBe(true)
+    // The size of the over-count is recorded, not only a flag.
+    for (const m of over.filter((x) => x.query.startsWith("trend"))) {
+      expect(m.overcount?.extraEvents).toBeGreaterThan(0)
+      expect(m.overcount?.expected).not.toEqual(m.overcount?.actual)
+    }
     expect(
       report.measurements.filter(
         (m) => m.state === "unmerged" && m.mode !== "none" && m.check !== "ok",
@@ -149,23 +173,40 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
   })
 
   it("records the protocol fields", () => {
-    const m = report.measurements[0]
-    expect(m?.cold.queryDurationMs).not.toBeNull()
-    expect(m?.cold.readRows).not.toBeNull()
-    expect(m?.cold.readBytes).not.toBeNull()
-    expect(m?.cold.memoryUsage).not.toBeNull()
+    const m = report.measurements.find((x) => x.cold)
+    expect(m?.cold?.queryDurationMs).not.toBeNull()
+    expect(m?.cold?.readRows).not.toBeNull()
+    expect(m?.cold?.readBytes).not.toBeNull()
+    expect(m?.cold?.memoryUsage).not.toBeNull()
     expect(m?.warm).toHaveLength(1)
     expect(Number.isNaN(m?.medianWarmQueryMs)).toBe(false)
-    expect(report.environment.clickhouseVersion).toMatch(/^\d+\./)
-    expect(report.environment.node.cpuCores).toBeGreaterThan(0)
-    expect(report.environment.node.totalMemoryBytes).toBeGreaterThan(0)
-    expect(report.environment.node.platform).not.toBe("")
-    expect(report.environment.capturedAt).toMatch(/^\d{4}-/)
-    expect(Object.keys(report.environment.buildOptions).length).toBeGreaterThan(
-      0,
-    )
+    expect(m?.sql).toContain("SELECT")
+    const env = report.environment
+    expect(env.clickhouseVersion).toMatch(/^\d+\./)
+    expect(env.clientHost.cpuCores).toBeGreaterThan(0)
+    expect(env.clientHost.totalMemoryBytes).toBeGreaterThan(0)
+    expect(env.clientHost.platform).not.toBe("")
+    expect(env.server.logicalCores).toBeGreaterThan(0)
+    expect(env.server.osMemoryTotalBytes).toBeGreaterThan(0)
+    expect(env.server.settings["max_threads"]).toBeDefined()
+    expect(env.capturedAt).toMatch(/^\d{4}-/)
+    expect(Object.keys(env.buildOptions).length).toBeGreaterThan(0)
     expect(report.params).toEqual(params)
-    expect(report.dictionaryLayout).toBe("complex_key_hashed")
+    expect(report.dictionary.layout).toBe("complex_key_hashed")
+    expect(report.dictionary.bytesAllocated).toBeGreaterThan(0)
+    expect(report.load?.uniqueEvents).toBe(params.rows)
+    expect(report.load?.distinctUsers).toBeGreaterThan(0)
+    expect(report.load?.batchSize).toBe(params.batchSize)
+    expect(report.candidates.map((c) => c.name)).toEqual([...CANDIDATE_NAMES])
+    expect(report.candidates[0]?.partitionBy).toBe("toYYYYMM(timestamp)")
+    expect(report.candidates[3]?.partitionBy).toBeNull()
+    expect(report.coldCaches).toContain("SYSTEM DROP QUERY CONDITION CACHE")
+    expect(report.notes.join(" ")).toContain("never merged")
+    expect(Object.keys(report.mergeWaits).sort()).toEqual([
+      "settled",
+      "unmerged",
+    ])
+    expect(report.complete).toBe(true)
     expect(Object.keys(report.tables).sort()).toEqual(["settled", "unmerged"])
     const unmerged = report.tables["unmerged"]?.find(
       (s) => s.table === "events_k1",
@@ -174,9 +215,56 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
       (s) => s.table === "events_k1",
     )
     expect(unmerged?.rows).toBeGreaterThan(settled?.rows ?? 0)
+    expect(unmerged?.maxPartsPerPartition).toBeGreaterThan(1)
     const markdown = renderMarkdown(report)
     expect(markdown).toContain("| candidate | state | mode |")
-    expect(markdown).toContain("unmerged")
+    expect(markdown).toContain("ClickHouse server:")
+    expect(markdown).toContain("Client host (not the server)")
+    expect(markdown).toContain("not comparable across read modes")
+    expect(markdown).toContain("never merged")
+  })
+
+  it("randomises and records the execution order, and writes progress incrementally", () => {
+    const order = report.executionOrder["settled"] ?? []
+    expect(order).toHaveLength(report.measurements.length / 2)
+    expect(order).not.toEqual([...order].sort())
+    const settled = report.measurements.filter((m) => m.state === "settled")
+    for (const m of settled) {
+      expect(order[m.order]).toBe(
+        `${m.candidate}/${m.mode}/${m.query}/${m.joinForm}`,
+      )
+    }
+    expect(progress.length).toBeGreaterThan(2)
+    expect(progress.slice(0, -1).every((p) => !p.complete)).toBe(true)
+    expect(progress.at(-1)?.complete).toBe(true)
+    expect(progress[0]?.measurements).toBeLessThan(report.measurements.length)
+  })
+
+  it("waits for merges and times queries out as explicit errors", async () => {
+    const wait = await waitForMerges(client, database)
+    expect(wait.polls).toBeGreaterThan(0)
+    let n = 0
+    const result = await measure(
+      client,
+      "SELECT count() AS n FROM (SELECT sleepEachRow(0.01) AS x FROM numbers(100) WHERE x = 0)",
+      () => `${newRunId()}:${n++}`,
+      1,
+      0.1,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/TIMEOUT_EXCEEDED/)
+    await expect(
+      measure(client, "SELECT nonsense(", () => "x:0", 0, 5),
+    ).rejects.toThrow()
+  })
+
+  it("fails when parts per partition exceed the limit while merges are stopped", async () => {
+    await expect(assertPartsWithinLimit(client, database, 0)).rejects.toThrow(
+      /raise --batch-size/,
+    )
+    await expect(
+      assertPartsWithinLimit(client, database),
+    ).resolves.toBeUndefined()
   })
 
   it("normalises the raw funnel the same way for each form", async () => {

@@ -80,6 +80,13 @@ export function benchSpecs(targets: BenchTargets): QuerySpec[] {
     },
     {
       ...base,
+      id: "trend_allenv",
+      kind: "trend",
+      environment: null,
+      identity: false,
+    },
+    {
+      ...base,
       id: "funnel3_env_identity",
       kind: "funnel",
       steps: targets.funnel3,

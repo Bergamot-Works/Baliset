@@ -27,6 +27,7 @@ export interface GeneratorParams {
   funnelShare: number
   /** Share of users who come back on later days (retention behaviour). */
   returningShare: number
+  /** Rows per insert batch; 0 means automatic (1,000,000 from 10M rows). */
   batchSize: number
 }
 
@@ -43,7 +44,7 @@ export const DEFAULT_PARAMS: GeneratorParams = {
   retryShare: 0.02,
   funnelShare: 0.15,
   returningShare: 0.4,
-  batchSize: 100_000,
+  batchSize: 0,
 }
 
 export function resolveParams(
@@ -59,6 +60,9 @@ export function resolveParams(
   if (merged.eventNames < 12) throw new Error("eventNames must be at least 12")
   if (!/^\d{4}-\d{2}-\d{2}$/.test(merged.startDate)) {
     throw new Error("startDate must be YYYY-MM-DD")
+  }
+  if (merged.batchSize <= 0) {
+    merged.batchSize = merged.rows >= 10_000_000 ? 1_000_000 : 100_000
   }
   return merged
 }
@@ -332,11 +336,7 @@ export interface UserOutput {
   link: LinkRow | null
 }
 
-export function generateUser(
-  model: Model,
-  userIndex: number,
-  epoch: number,
-): UserOutput {
+export function generateUser(model: Model, userIndex: number): UserOutput {
   const { params } = model
   const { seed, days } = params
   const u = (salt: string) => hashUnit(seed, "user", userIndex, salt)
@@ -350,13 +350,15 @@ export function generateUser(
   const firstDay = Math.floor(u("first") * days)
   const distinctId = `u${userIndex}`
   const anonymousId = `a${userIndex}-${hash32(seed, "anon", userIndex).toString(16)}`
-  const mean = Math.max(1, params.rows / params.users)
+  // 1.5x head room: generation is a single pass over the users and the last
+  // users are cut off at `rows`, so the budgets must sum to more than `rows`.
+  const mean = Math.max(1, (params.rows / params.users) * 1.5)
   const budget = Math.min(
     Math.ceil(mean * 100),
     Math.floor(0.6 * mean * (1 - u("activity")) ** (-1 / 2.5)) + 1,
   )
 
-  const rng = new Rng(hash32(seed, "events", userIndex, epoch))
+  const rng = new Rng(hash32(seed, "events", userIndex))
   const drafts: Draft[] = []
   for (let visit = 0; visit < 200 && drafts.length < budget; visit++) {
     let offset = 0
@@ -441,7 +443,15 @@ export function generateUser(
 
 // ---- streaming ------------------------------------------------------------
 
-export function* generateBatches(params: GeneratorParams): Generator<Batch> {
+export interface GeneratorStats {
+  /** Users that produced at least one event. */
+  distinctUsers: number
+}
+
+export function* generateBatches(
+  params: GeneratorParams,
+  stats: GeneratorStats = { distinctUsers: 0 },
+): Generator<Batch> {
   const model = buildModel(params)
   const { rows, users, retryShare, seed, batchSize } = params
   let events: EventRow[] = []
@@ -449,40 +459,46 @@ export function* generateBatches(params: GeneratorParams): Generator<Batch> {
   let links: LinkRow[] = []
   let emitted = 0
 
-  for (let epoch = 0; emitted < rows; epoch++) {
-    for (let idx = 0; idx < users && emitted < rows; idx++) {
-      const out = generateUser(model, idx, epoch)
-      const kept = out.events.slice(0, rows - emitted)
-      emitted += kept.length
-      events.push(...kept)
-      const retryRng = new Rng(hash32(seed, "retry", idx, epoch))
-      for (const e of kept) {
-        if (retryRng.next() < retryShare) {
-          const delay = 1000 + retryRng.int(300_000)
-          retries.push({
-            ...e,
-            received_at: formatTimestamp(
-              Date.parse(`${e.received_at.replace(" ", "T")}Z`) + delay,
-            ),
-          })
-        }
-      }
-      if (out.link && kept.some((e) => e.event_name === LOGIN_EVENT)) {
-        links.push(out.link)
-      }
-      if (events.length >= batchSize) {
-        yield { kind: "events", rows: events }
-        events = []
-      }
-      if (retries.length >= batchSize) {
-        yield { kind: "retries", rows: retries }
-        retries = []
-      }
-      if (links.length >= batchSize) {
-        yield { kind: "links", rows: links }
-        links = []
+  // One pass over the users only: a second pass would reuse the same users
+  // and overlap their timelines.
+  for (let idx = 0; idx < users && emitted < rows; idx++) {
+    const out = generateUser(model, idx)
+    const kept = out.events.slice(0, rows - emitted)
+    if (kept.length) stats.distinctUsers++
+    emitted += kept.length
+    events.push(...kept)
+    const retryRng = new Rng(hash32(seed, "retry", idx))
+    for (const e of kept) {
+      if (retryRng.next() < retryShare) {
+        const delay = 1000 + retryRng.int(300_000)
+        retries.push({
+          ...e,
+          received_at: formatTimestamp(
+            Date.parse(`${e.received_at.replace(" ", "T")}Z`) + delay,
+          ),
+        })
       }
     }
+    if (out.link && kept.some((e) => e.event_name === LOGIN_EVENT)) {
+      links.push(out.link)
+    }
+    if (events.length >= batchSize) {
+      yield { kind: "events", rows: events }
+      events = []
+    }
+    if (retries.length >= batchSize) {
+      yield { kind: "retries", rows: retries }
+      retries = []
+    }
+    if (links.length >= batchSize) {
+      yield { kind: "links", rows: links }
+      links = []
+    }
+  }
+  if (emitted < rows) {
+    throw new Error(
+      `The parameters generate only ${emitted} of ${rows} events from ${users} users; increase --users or lower --rows (a second pass would overlap user timelines)`,
+    )
   }
   if (events.length) yield { kind: "events", rows: events }
   if (retries.length) yield { kind: "retries", rows: retries }

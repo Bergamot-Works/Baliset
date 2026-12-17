@@ -134,4 +134,23 @@ describe("generator", () => {
     expect(() => resolveParams({ eventNames: 3 })).toThrow()
     expect(() => resolveParams({ startDate: "tomorrow" })).toThrow()
   })
+
+  it("chooses the batch size from the scale and honours an explicit one", () => {
+    expect(resolveParams({ rows: 1_000_000 }).batchSize).toBe(100_000)
+    expect(resolveParams({ rows: 10_000_000 }).batchSize).toBe(1_000_000)
+    expect(resolveParams({ rows: 100_000_000 }).batchSize).toBe(1_000_000)
+    expect(resolveParams({ rows: 10_000_000, batchSize: 5 }).batchSize).toBe(5)
+  })
+
+  it("counts the distinct users it generated", () => {
+    const stats = { distinctUsers: 0 }
+    for (const b of generateBatches(small, stats)) void b
+    expect(stats.distinctUsers).toBeGreaterThan(0)
+    expect(stats.distinctUsers).toBeLessThanOrEqual(small.users)
+  })
+
+  it("rejects parameters that would need a second pass over the users", () => {
+    const tooFew = resolveParams({ ...small, rows: 4000, users: 2 })
+    expect(() => [...generateBatches(tooFew)]).toThrow(/increase --users/)
+  })
 })

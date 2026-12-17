@@ -44,17 +44,23 @@ async function main(): Promise<void> {
         )
         if (config.command === "generate-and-load") return
       }
+      let paths: ReturnType<typeof outputPaths> | undefined
       const report = await runBenchmark(client, params, {
         database: config.database,
         candidates: config.candidates,
         modes: config.modes,
         states: config.states,
         warmRuns: config.warmRuns,
+        queryTimeoutSeconds: config.queryTimeoutSeconds,
         log,
+        // Written after each candidate and state; complete is false until the end.
+        onProgress: (partial) => {
+          paths = outputPaths(config.out, partial)
+          mkdirSync(config.out, { recursive: true })
+          writeFileSync(paths.json, `${JSON.stringify(partial, null, 2)}\n`)
+        },
       })
-      const paths = outputPaths(config.out, report)
-      mkdirSync(config.out, { recursive: true })
-      writeFileSync(paths.json, `${JSON.stringify(report, null, 2)}\n`)
+      if (!paths) throw new Error("No output was written")
       const markdown = renderMarkdown(report)
       writeFileSync(paths.markdown, markdown)
       console.log(markdown)

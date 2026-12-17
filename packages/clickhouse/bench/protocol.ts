@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import os from "node:os"
 
-import type { ClickHouseClient } from "@clickhouse/client"
+import { type ClickHouseClient, ClickHouseError } from "@clickhouse/client"
 
 export interface Sample {
   comment: string
@@ -14,10 +15,20 @@ export interface Sample {
 
 export interface EnvironmentInfo {
   capturedAt: string
+  /** Git commit of the harness, null when git is not available. */
+  harnessCommit: string | null
   clickhouseVersion: string
   buildOptions: Record<string, string>
-  serverMetrics: Record<string, number>
-  node: {
+  /** The ClickHouse server (what the timings describe). */
+  server: {
+    logicalCores: number | null
+    physicalCores: number | null
+    osMemoryTotalBytes: number | null
+    cgroupMemoryTotalBytes: number | null
+    settings: Record<string, string>
+  }
+  /** The machine running this script, which may differ from the server. */
+  clientHost: {
     platform: string
     release: string
     arch: string
@@ -26,6 +37,13 @@ export interface EnvironmentInfo {
     totalMemoryBytes: number
   }
 }
+
+// What a cold run drops. The OS page cache is not dropped.
+export const COLD_CACHES = [
+  "SYSTEM DROP MARK CACHE",
+  "SYSTEM DROP UNCOMPRESSED CACHE",
+  "SYSTEM DROP QUERY CONDITION CACHE",
+] as const
 
 export function newRunId(): string {
   return `bench${randomUUID().replaceAll("-", "").slice(0, 12)}`
@@ -40,6 +58,18 @@ export function median(values: number[]): number {
     : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
 }
 
+function harnessCommit(): string | null {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: import.meta.dirname,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim()
+  } catch {
+    return null
+  }
+}
+
 export async function captureEnvironment(
   client: ClickHouseClient,
 ): Promise<EnvironmentInfo> {
@@ -52,15 +82,33 @@ export async function captureEnvironment(
   const metrics = await one<{ metric: string; value: number }>(
     `SELECT metric, value FROM system.asynchronous_metrics WHERE metric IN ('OSMemoryTotal', 'CGroupMemoryTotal', 'NumberOfPhysicalCPUCores', 'NumberOfLogicalCPUCores')`,
   )
+  const settings = await one<{ name: string; value: string }>(
+    `SELECT name, value FROM system.settings WHERE name IN ('max_threads', 'max_memory_usage', 'max_execution_time', 'use_query_condition_cache', 'join_algorithm', 'join_use_nulls', 'final', 'max_block_size')`,
+  )
+  // Docker-style servers do not report NumberOfLogicalCPUCores; count the
+  // per-CPU metrics instead.
+  const perCpu = await one<{ n: string }>(
+    `SELECT count() AS n FROM system.asynchronous_metrics WHERE match(metric, '^OSUserTimeCPU[0-9]+$')`,
+  )
+  const metric = (name: string): number | null => {
+    const m = metrics.find((x) => x.metric === name)
+    return m ? Number(m.value) : null
+  }
   const cpus = os.cpus()
   return {
     capturedAt: new Date().toISOString(),
+    harnessCommit: harnessCommit(),
     clickhouseVersion: version[0]?.v ?? "unknown",
     buildOptions: Object.fromEntries(build.map((b) => [b.name, b.value])),
-    serverMetrics: Object.fromEntries(
-      metrics.map((m) => [m.metric, Number(m.value)]),
-    ),
-    node: {
+    server: {
+      logicalCores:
+        metric("NumberOfLogicalCPUCores") ?? (Number(perCpu[0]?.n) || null),
+      physicalCores: metric("NumberOfPhysicalCPUCores"),
+      osMemoryTotalBytes: metric("OSMemoryTotal"),
+      cgroupMemoryTotalBytes: metric("CGroupMemoryTotal"),
+      settings: Object.fromEntries(settings.map((x) => [x.name, x.value])),
+    },
+    clientHost: {
       platform: os.platform(),
       release: os.release(),
       arch: os.arch(),
@@ -72,8 +120,7 @@ export async function captureEnvironment(
 }
 
 export async function dropCaches(client: ClickHouseClient): Promise<void> {
-  await client.command({ query: "SYSTEM DROP MARK CACHE" })
-  await client.command({ query: "SYSTEM DROP UNCOMPRESSED CACHE" })
+  for (const query of COLD_CACHES) await client.command({ query })
 }
 
 export interface Timed {
@@ -85,12 +132,16 @@ export async function timedQuery(
   client: ClickHouseClient,
   sql: string,
   comment: string,
+  timeoutSeconds: number,
 ): Promise<Timed> {
   const started = performance.now()
   const result = await client.query({
     query: sql,
     format: "JSONEachRow",
-    clickhouse_settings: { log_comment: comment },
+    clickhouse_settings: {
+      log_comment: comment,
+      max_execution_time: timeoutSeconds,
+    },
   })
   const rows = await result.json<Record<string, unknown>>()
   return {
@@ -106,22 +157,53 @@ export async function timedQuery(
   }
 }
 
-// One cold run (mark and uncompressed caches dropped; the OS page cache is not
-// dropped) followed by `warmRuns` warm runs. `next` hands out unique
-// log_comments for the run.
+// TIMEOUT_EXCEEDED (159) and MEMORY_LIMIT_EXCEEDED (241) are recorded as
+// results; every other error still aborts the run.
+const TOLERATED_CODES = new Set(["159", "241"])
+
+export function toleratedError(error: unknown): string | null {
+  if (error instanceof ClickHouseError && TOLERATED_CODES.has(error.code)) {
+    return `${error.type}: ${error.message.split("\n")[0] ?? ""}`
+  }
+  return null
+}
+
+export type Measured =
+  | {
+      ok: true
+      rows: Record<string, unknown>[]
+      cold: Sample
+      warm: Sample[]
+    }
+  | { ok: false; error: string }
+
+// One cold run (mark, uncompressed and query condition caches dropped; the OS
+// page cache is not dropped) followed by `warmRuns` warm runs. `next` hands
+// out unique log_comments for the run. A timed-out or memory-exceeded query
+// returns an error instead of throwing.
+//
+// Note: read_rows is not comparable across read modes. FINAL and LIMIT 1 BY
+// read parts differently, and FINAL can report more rows than the table holds.
 export async function measure(
   client: ClickHouseClient,
   sql: string,
   next: () => string,
   warmRuns: number,
-): Promise<{ rows: Record<string, unknown>[]; cold: Sample; warm: Sample[] }> {
-  await dropCaches(client)
-  const cold = await timedQuery(client, sql, next())
-  const warm: Sample[] = []
-  for (let i = 0; i < warmRuns; i++) {
-    warm.push((await timedQuery(client, sql, next())).sample)
+  timeoutSeconds: number,
+): Promise<Measured> {
+  try {
+    await dropCaches(client)
+    const cold = await timedQuery(client, sql, next(), timeoutSeconds)
+    const warm: Sample[] = []
+    for (let i = 0; i < warmRuns; i++) {
+      warm.push((await timedQuery(client, sql, next(), timeoutSeconds)).sample)
+    }
+    return { ok: true, rows: cold.rows, cold: cold.sample, warm }
+  } catch (error) {
+    const tolerated = toleratedError(error)
+    if (tolerated === null) throw error
+    return { ok: false, error: tolerated }
   }
-  return { rows: cold.rows, cold: cold.sample, warm }
 }
 
 // Fills the server-side numbers from system.query_log (flushed first).

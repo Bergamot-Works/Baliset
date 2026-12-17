@@ -22,6 +22,7 @@ export interface CliConfig {
   candidates: CandidateName[]
   states: MergeState[]
   warmRuns: number
+  queryTimeoutSeconds: number
   dropAfter: boolean
   params: Partial<GeneratorParams>
 }
@@ -66,6 +67,7 @@ export function parseCli(
       candidates: { type: "string" },
       states: { type: "string" },
       "warm-runs": { type: "string" },
+      "query-timeout": { type: "string" },
       "drop-after": { type: "boolean" },
       projects: { type: "string" },
       environments: { type: "string" },
@@ -116,6 +118,7 @@ export function parseCli(
     candidates: list(values.candidates, CANDIDATE_NAMES, "candidate"),
     states: list(values.states, ["unmerged", "settled"] as const, "state"),
     warmRuns: num(values["warm-runs"], "warm-runs") ?? 3,
+    queryTimeoutSeconds: num(values["query-timeout"], "query-timeout") ?? 600,
     dropAfter: values["drop-after"] ?? false,
     params,
   }

@@ -14,6 +14,8 @@ describe("cli arguments", () => {
     expect(cfg.database).toBe("baliset_bench")
     expect(cfg.modes).toEqual(["none", "final", "limit1by"])
     expect(cfg.warmRuns).toBe(3)
+    expect(cfg.queryTimeoutSeconds).toBe(600)
+    expect(parseCli(["--query-timeout", "30"], {}).queryTimeoutSeconds).toBe(30)
   })
 
   it("parses flags and subsets", () => {

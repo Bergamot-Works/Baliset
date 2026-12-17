@@ -10,7 +10,7 @@ import {
   identityDictionaryDdl,
 } from "./candidates"
 import { benchTargets, resolveParams } from "./generator"
-import { assertBenchDatabase } from "./loader"
+import { assertBenchDatabase, scrubPassword } from "./loader"
 import {
   benchSpecs,
   buildSql,
@@ -82,6 +82,7 @@ describe("query building", () => {
       )
     }
     expect(specs.filter((s) => s.identity)).toHaveLength(2)
+    expect(specs.map((s) => s.id)).toContain("trend_allenv")
   })
 
   it("escapes literals", () => {
@@ -152,5 +153,18 @@ describe("database name guard", () => {
     ]) {
       expect(() => assertBenchDatabase(bad)).toThrow(/Refusing database/)
     }
+  })
+})
+
+describe("password scrubbing", () => {
+  it("removes the raw and the SQL-escaped form", () => {
+    const password = "p'w\\x"
+    const escaped = "p\\'w\\\\x"
+    const message = `bad: PASSWORD '${escaped}' and ${password}`
+    const scrubbed = scrubPassword(message, password)
+    expect(scrubbed).not.toContain(escaped)
+    expect(scrubbed).not.toContain(password)
+    expect(scrubbed).toBe("bad: PASSWORD '***' and ***")
+    expect(scrubPassword("nothing", "")).toBe("nothing")
   })
 })
