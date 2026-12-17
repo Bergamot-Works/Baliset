@@ -23,6 +23,8 @@ export interface CliConfig {
   states: MergeState[]
   warmRuns: number
   queryTimeoutSeconds: number
+  insertConcurrency: number
+  orderSeed: string
   dropAfter: boolean
   params: Partial<GeneratorParams>
 }
@@ -68,6 +70,8 @@ export function parseCli(
       states: { type: "string" },
       "warm-runs": { type: "string" },
       "query-timeout": { type: "string" },
+      "insert-concurrency": { type: "string" },
+      "order-seed": { type: "string" },
       "drop-after": { type: "boolean" },
       projects: { type: "string" },
       environments: { type: "string" },
@@ -118,6 +122,11 @@ export function parseCli(
     candidates: list(values.candidates, CANDIDATE_NAMES, "candidate"),
     states: list(values.states, ["unmerged", "settled"] as const, "state"),
     warmRuns: num(values["warm-runs"], "warm-runs") ?? 3,
+    insertConcurrency: Math.max(
+      1,
+      num(values["insert-concurrency"], "insert-concurrency") ?? 1,
+    ),
+    orderSeed: values["order-seed"] ?? "",
     queryTimeoutSeconds: num(values["query-timeout"], "query-timeout") ?? 600,
     dropAfter: values["drop-after"] ?? false,
     params,

@@ -17,6 +17,8 @@ export interface EnvironmentInfo {
   capturedAt: string
   /** Git commit of the harness, null when git is not available. */
   harnessCommit: string | null
+  /** True when the working tree has uncommitted changes (null: unknown). */
+  harnessDirty: boolean | null
   clickhouseVersion: string
   buildOptions: Record<string, string>
   /** The ClickHouse server (what the timings describe). */
@@ -58,16 +60,25 @@ export function median(values: number[]): number {
     : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
 }
 
-function harnessCommit(): string | null {
+function git(args: string[]): string | null {
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], {
+    return execFileSync("git", args, {
       cwd: import.meta.dirname,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-    }).trim()
+    })
   } catch {
     return null
   }
+}
+
+function harnessCommit(): string | null {
+  return git(["rev-parse", "HEAD"])?.trim() ?? null
+}
+
+function harnessDirty(): boolean | null {
+  const status = git(["status", "--porcelain", "--", ".."])
+  return status === null ? null : status.trim() !== ""
 }
 
 export async function captureEnvironment(
@@ -98,6 +109,7 @@ export async function captureEnvironment(
   return {
     capturedAt: new Date().toISOString(),
     harnessCommit: harnessCommit(),
+    harnessDirty: harnessDirty(),
     clickhouseVersion: version[0]?.v ?? "unknown",
     buildOptions: Object.fromEntries(build.map((b) => [b.name, b.value])),
     server: {

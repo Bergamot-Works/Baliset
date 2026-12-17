@@ -15,6 +15,11 @@ describe("cli arguments", () => {
     expect(cfg.modes).toEqual(["none", "final", "limit1by"])
     expect(cfg.warmRuns).toBe(3)
     expect(cfg.queryTimeoutSeconds).toBe(600)
+    expect(cfg.insertConcurrency).toBe(1)
+    expect(cfg.orderSeed).toBe("")
+    expect(
+      parseCli(["--order-seed", "x", "--insert-concurrency", "2"], {}),
+    ).toMatchObject({ orderSeed: "x", insertConcurrency: 2 })
     expect(parseCli(["--query-timeout", "30"], {}).queryTimeoutSeconds).toBe(30)
   })
 

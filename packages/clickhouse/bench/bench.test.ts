@@ -7,6 +7,7 @@ import { CANDIDATE_NAMES, TRUTH_TABLE } from "./candidates"
 import { benchTargets, type GeneratorParams, resolveParams } from "./generator"
 import {
   assertPartsWithinLimit,
+  assertSettled,
   cleanBenchDatabases,
   createBenchClient,
   dictionaryCredentials,
@@ -14,6 +15,8 @@ import {
   loadBench,
   type LoadSummary,
   readParams,
+  settledProblems,
+  tableStats,
   waitForMerges,
 } from "./loader"
 import { collectOracleData, oracleResult } from "./oracle"
@@ -182,6 +185,7 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     expect(Number.isNaN(m?.medianWarmQueryMs)).toBe(false)
     expect(m?.sql).toContain("SELECT")
     const env = report.environment
+    if (!env) throw new Error("no environment")
     expect(env.clickhouseVersion).toMatch(/^\d+\./)
     expect(env.clientHost.cpuCores).toBeGreaterThan(0)
     expect(env.clientHost.totalMemoryBytes).toBeGreaterThan(0)
@@ -189,6 +193,9 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     expect(env.server.logicalCores).toBeGreaterThan(0)
     expect(env.server.osMemoryTotalBytes).toBeGreaterThan(0)
     expect(env.server.settings["max_threads"]).toBeDefined()
+    expect(
+      typeof env.harnessDirty === "boolean" || env.harnessDirty === null,
+    ).toBe(true)
     expect(env.capturedAt).toMatch(/^\d{4}-/)
     expect(Object.keys(env.buildOptions).length).toBeGreaterThan(0)
     expect(report.params).toEqual(params)
@@ -197,6 +204,11 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     expect(report.load?.uniqueEvents).toBe(params.rows)
     expect(report.load?.distinctUsers).toBeGreaterThan(0)
     expect(report.load?.batchSize).toBe(params.batchSize)
+    expect(report.load?.insertConcurrency).toBe(1)
+    expect(report.orderSeed).toBe("")
+    const peaks = Object.values(report.load?.peakInsertMemoryBytes ?? {})
+    expect(peaks.length).toBeGreaterThanOrEqual(CANDIDATE_NAMES.length + 1)
+    expect(Math.min(...peaks)).toBeGreaterThan(0)
     expect(report.candidates.map((c) => c.name)).toEqual([...CANDIDATE_NAMES])
     expect(report.candidates[0]?.partitionBy).toBe("toYYYYMM(timestamp)")
     expect(report.candidates[3]?.partitionBy).toBeNull()
@@ -258,6 +270,30 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     ).rejects.toThrow()
   })
 
+  it("records a failed run with complete=false and the error", async () => {
+    const seen: { complete: boolean; error?: string }[] = []
+    await expect(
+      runBenchmark(client, params, {
+        ...options,
+        database: "baliset_bench_test_does_not_exist",
+        onProgress: (r) => {
+          seen.push({
+            complete: r.complete,
+            ...(r.error ? { error: r.error } : {}),
+          })
+        },
+      }),
+    ).rejects.toThrow()
+    expect(seen.at(-1)?.complete).toBe(false)
+    expect(seen.at(-1)?.error).toBeTruthy()
+  })
+
+  it("settled tables have one part per partition and the unique row count", async () => {
+    const stats = await tableStats(client, database)
+    assertSettled(stats, ["events_truth"], params.rows)
+    expect(settledProblems(stats, CANDIDATE_NAMES, params.rows)).toEqual([])
+  })
+
   it("fails when parts per partition exceed the limit while merges are stopped", async () => {
     await expect(assertPartsWithinLimit(client, database, 0)).rejects.toThrow(
       /raise --batch-size/,
@@ -274,9 +310,19 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     ])
   })
 
-  it("fails the run when a candidate is corrupted", async () => {
+  it("fails the run when a candidate lost rows", async () => {
     await client.command({
       query: `DELETE FROM \`${database}\`.\`events_k2\` WHERE event_name = 'page_view' SETTINGS mutations_sync = 2`,
+    })
+    await expect(
+      runBenchmark(client, params, { ...options, states: ["settled"] }),
+    ).rejects.toThrow(/not settled: events_k2: \d+ rows, expected 4000/)
+  }, 120_000)
+
+  it("fails the ground-truth check when a candidate has the right row count but wrong content", async () => {
+    // Put the deleted rows back under another event name: same count, wrong answers.
+    await client.command({
+      query: `INSERT INTO \`${database}\`.\`events_k2\` SELECT * REPLACE ('other_evt' AS event_name) FROM \`${database}\`.events_truth WHERE event_name = 'page_view'`,
     })
     await expect(
       runBenchmark(client, params, { ...options, states: ["settled"] }),

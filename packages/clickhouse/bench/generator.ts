@@ -27,7 +27,7 @@ export interface GeneratorParams {
   funnelShare: number
   /** Share of users who come back on later days (retention behaviour). */
   returningShare: number
-  /** Rows per insert batch; 0 means automatic (1,000,000 from 10M rows). */
+  /** Rows per insert batch; 0 means automatic (500,000 from 10M rows). */
   batchSize: number
 }
 
@@ -62,7 +62,7 @@ export function resolveParams(
     throw new Error("startDate must be YYYY-MM-DD")
   }
   if (merged.batchSize <= 0) {
-    merged.batchSize = merged.rows >= 10_000_000 ? 1_000_000 : 100_000
+    merged.batchSize = merged.rows >= 10_000_000 ? 500_000 : 100_000
   }
   return merged
 }

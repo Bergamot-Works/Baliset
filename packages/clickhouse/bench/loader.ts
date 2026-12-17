@@ -1,4 +1,11 @@
-import { type ClickHouseClient, createClient } from "@clickhouse/client"
+import { randomUUID } from "node:crypto"
+import { Readable } from "node:stream"
+
+import {
+  type ClickHouseClient,
+  ClickHouseError,
+  createClient,
+} from "@clickhouse/client"
 
 import {
   candidateDdl,
@@ -17,18 +24,15 @@ import { generateBatches, type GeneratorParams } from "./generator"
 
 export const BENCH_PREFIX = "baliset_bench"
 
-// Long timeouts: loading, OPTIMIZE and large queries can run for minutes.
+// request_timeout is a socket idle timeout: the client gives up when no bytes
+// have moved for that long. HTTP progress headers are only sent while a query
+// streams results, not during OPTIMIZE, so a long OPTIMIZE FINAL is covered
+// only by this limit on a direct connection (a proxy with a shorter idle
+// timeout would still cut it). Queries are bounded by max_execution_time.
+export const CLIENT_IDLE_TIMEOUT_MS = 4 * 3_600_000
+
 export function createBenchClient(url: string): ClickHouseClient {
-  // Progress headers keep the connection alive during long OPTIMIZE and
-  // query runs; the interval stays below common 120 s idle timeouts.
-  return createClient({
-    url,
-    request_timeout: 3_600_000,
-    clickhouse_settings: {
-      send_progress_in_http_headers: 1,
-      http_headers_progress_interval_ms: "110000",
-    },
-  })
+  return createClient({ url, request_timeout: CLIENT_IDLE_TIMEOUT_MS })
 }
 
 // The loader drops and recreates its database, so refuse any other name.
@@ -156,6 +160,9 @@ export interface LoadSummary {
   links: number
   distinctUsers: number
   batchSize: number
+  insertConcurrency: number
+  /** Largest server memory_usage of one insert, per table. */
+  peakInsertMemoryBytes: Record<string, number>
   dictionaryLayout: string
   stats: TableStat[]
 }
@@ -199,6 +206,8 @@ export async function waitForMerges(
   database: string,
   timeoutMs = 1_800_000,
   pollMs = 250,
+  // The system log tables merge too (after SYSTEM FLUSH LOGS), so wait for them.
+  databases: readonly string[] = [database, "system"],
 ): Promise<MergeWait> {
   assertBenchDatabase(database)
   const started = Date.now()
@@ -206,8 +215,8 @@ export async function waitForMerges(
   for (;;) {
     polls++
     const result = await client.query({
-      query: `SELECT table FROM system.merges WHERE database = {database:String}`,
-      query_params: { database },
+      query: `SELECT table FROM system.merges WHERE has({databases:Array(String)}, database)`,
+      query_params: { databases },
       format: "JSONEachRow",
     })
     const running = await result.json<{ table: string }>()
@@ -242,17 +251,68 @@ export async function dictionaryInfo(
   }
 }
 
-async function insert(
+// Rows go to the client as an object-mode stream, so it encodes them one at a
+// time. An array would be turned into one string per insert (hundreds of MB at
+// a million rows) and, with several inserts at once, exhaust the Node heap.
+export async function insertRows(
   client: ClickHouseClient,
   database: string,
   table: string,
-  values: unknown[],
+  rows: unknown[],
+  comment?: string,
 ): Promise<void> {
-  await client.insert({
-    table: `${q(database)}.${q(table)}`,
-    values,
+  try {
+    await client.insert({
+      table: `${q(database)}.${q(table)}`,
+      values: Readable.from(rows, { objectMode: true }),
+      format: "JSONEachRow",
+      ...(comment ? { clickhouse_settings: { log_comment: comment } } : {}),
+    })
+  } catch (error) {
+    if (error instanceof ClickHouseError && error.code === "241") {
+      throw new Error(
+        `The server ran out of memory inserting ${rows.length} rows into ${table}; lower --batch-size (or keep --insert-concurrency at 1)`,
+        { cause: error },
+      )
+    }
+    throw error
+  }
+}
+
+async function runLimited(
+  tasks: (() => Promise<void>)[],
+  limit: number,
+): Promise<void> {
+  let next = 0
+  const worker = async () => {
+    while (next < tasks.length) {
+      const task = tasks[next++]
+      if (task) await task()
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, worker),
+  )
+}
+
+// Largest memory_usage of any load insert, per table, from system.query_log.
+async function insertMemory(
+  client: ClickHouseClient,
+  loadId: string,
+): Promise<Record<string, number>> {
+  await client.command({ query: "SYSTEM FLUSH LOGS" })
+  const result = await client.query({
+    query: `SELECT log_comment, max(memory_usage) AS peak FROM system.query_log
+      WHERE type = 'QueryFinish' AND startsWith(log_comment, {prefix:String})
+      GROUP BY log_comment`,
+    query_params: { prefix: `${loadId}:` },
     format: "JSONEachRow",
   })
+  const out: Record<string, number> = {}
+  for (const r of await result.json<{ log_comment: string; peak: string }>()) {
+    out[r.log_comment.slice(loadId.length + 1)] = Number(r.peak)
+  }
+  return out
 }
 
 export async function loadBench(
@@ -261,6 +321,7 @@ export async function loadBench(
   database: string,
   log: (message: string) => void = () => undefined,
   credentials?: DictionaryCredentials,
+  insertConcurrency = 1,
 ): Promise<LoadSummary> {
   assertBenchDatabase(database)
   await client.command({ query: `DROP DATABASE IF EXISTS ${q(database)}` })
@@ -270,11 +331,6 @@ export async function loadBench(
   }
   // Merges stay off while loading so duplicates survive for the "unmerged"
   // measurements; settle() turns them back on.
-  await stopMerges(
-    client,
-    database,
-    CANDIDATES.map((c) => c.name),
-  )
   for (const ddl of [
     truthDdl(database),
     identityLinksDdl(database),
@@ -284,9 +340,16 @@ export async function loadBench(
   ]) {
     await client.command({ query: ddl })
   }
-  await insert(client, database, "bench_meta", [
+  // The truth table is settled after loading, but its merges stay off too, so
+  // load-time server memory is not shared with background merges.
+  await stopMerges(client, database, [
+    ...CANDIDATES.map((c) => c.name),
+    TRUTH_TABLE,
+  ])
+  await insertRows(client, database, "bench_meta", [
     { key: "params", value: JSON.stringify(params) },
   ])
+  const loadId = `load${randomUUID().replaceAll("-", "").slice(0, 12)}`
 
   let uniqueEvents = 0
   let retryRows = 0
@@ -295,26 +358,40 @@ export async function loadBench(
   for (const batch of generateBatches(params, stats)) {
     if (batch.kind === "events") {
       // Same rows into every candidate and the truth table, one insert each.
-      await Promise.all([
-        ...CANDIDATES.map((c) => insert(client, database, c.name, batch.rows)),
-        insert(client, database, TRUTH_TABLE, batch.rows),
-      ])
+      await runLimited(
+        [...CANDIDATES.map((c) => c.name), TRUTH_TABLE].map(
+          (t) => () =>
+            insertRows(client, database, t, batch.rows, `${loadId}:${t}`),
+        ),
+        insertConcurrency,
+      )
       uniqueEvents += batch.rows.length
       await assertPartsWithinLimit(client, database)
       log(`loaded ${uniqueEvents} unique events`)
     } else if (batch.kind === "retries") {
       // Separate inserts, so retries land in their own parts.
-      await Promise.all(
-        CANDIDATES.map((c) => insert(client, database, c.name, batch.rows)),
+      await runLimited(
+        CANDIDATES.map(
+          (c) => () =>
+            insertRows(
+              client,
+              database,
+              c.name,
+              batch.rows,
+              `${loadId}:${c.name}`,
+            ),
+        ),
+        insertConcurrency,
       )
       retryRows += batch.rows.length
       await assertPartsWithinLimit(client, database)
     } else {
-      await insert(client, database, "identity_links_bench", batch.rows)
+      await insertRows(client, database, "identity_links_bench", batch.rows)
       links += batch.rows.length
     }
   }
-  await settle(client, database, [TRUTH_TABLE, "identity_links_bench"])
+  await settle(client, database, [TRUTH_TABLE], { expectedRows: uniqueEvents })
+  await settle(client, database, ["identity_links_bench"])
   try {
     await client.command({
       query: identityDictionaryDdl(database, credentials),
@@ -335,10 +412,12 @@ export async function loadBench(
     links,
     distinctUsers: stats.distinctUsers,
     batchSize: params.batchSize,
+    insertConcurrency,
+    peakInsertMemoryBytes: await insertMemory(client, loadId),
     dictionaryLayout: "complex_key_hashed",
     stats: await tableStats(client, database),
   }
-  await insert(client, database, "bench_meta", [
+  await insertRows(client, database, "bench_meta", [
     { key: "load", value: JSON.stringify(summary) },
   ])
   return summary
@@ -355,21 +434,96 @@ export async function stopMerges(
   }
 }
 
+export interface SettleCheck {
+  /** Every table must hold exactly this many rows. */
+  expectedRows?: number
+}
+
+// Pure check over table statistics: one active part per partition, and (when
+// given) exactly the expected number of rows.
+export function settledProblems(
+  stats: readonly TableStat[],
+  tables: readonly string[],
+  expectedRows?: number,
+): string[] {
+  const problems: string[] = []
+  for (const t of tables) {
+    const s = stats.find((x) => x.table === t)
+    if (!s) {
+      problems.push(`${t}: no active parts`)
+      continue
+    }
+    if (s.maxPartsPerPartition !== 1) {
+      problems.push(
+        `${t}: ${s.maxPartsPerPartition} active parts in a partition (${s.parts} parts, ${s.partitions} partitions), expected 1`,
+      )
+    }
+    if (expectedRows !== undefined && s.rows !== expectedRows) {
+      problems.push(`${t}: ${s.rows} rows, expected ${expectedRows}`)
+    }
+  }
+  return problems
+}
+
+export function assertSettled(
+  stats: readonly TableStat[],
+  tables: readonly string[],
+  expectedRows?: number,
+): void {
+  const problems = settledProblems(stats, tables, expectedRows)
+  if (problems.length) {
+    throw new Error(`Tables are not settled: ${problems.join("; ")}`)
+  }
+}
+
+const OPTIMIZE_ATTEMPTS = 6
+// CANNOT_ASSIGN_OPTIMIZE: nothing to merge, or a background merge held the
+// lock until the wait timed out. Without optimize_throw_if_noop the server
+// reports success in that case, which could leave a table unmerged.
+const CANNOT_ASSIGN_OPTIMIZE = "388"
+
 // "Settled": merges on, then OPTIMIZE FINAL so duplicates are merged away.
+// Retries when OPTIMIZE could not run, and verifies the result.
 export async function settle(
   client: ClickHouseClient,
   database: string,
   tables: readonly string[],
+  check: SettleCheck = {},
 ): Promise<void> {
   assertBenchDatabase(database)
   for (const t of tables) {
     await client.command({
       query: `SYSTEM START MERGES ${q(database)}.${q(t)}`,
     })
-    await client.command({
-      query: `OPTIMIZE TABLE ${q(database)}.${q(t)} FINAL`,
-    })
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await client.command({
+          query: `OPTIMIZE TABLE ${q(database)}.${q(t)} FINAL`,
+          clickhouse_settings: { optimize_throw_if_noop: 1 },
+        })
+        break
+      } catch (error) {
+        if (
+          !(error instanceof ClickHouseError) ||
+          error.code !== CANNOT_ASSIGN_OPTIMIZE
+        ) {
+          throw error
+        }
+        await waitForMerges(client, database)
+        // Already a single part per partition: nothing left to do.
+        const stats = await tableStats(client, database)
+        if (!settledProblems(stats, [t]).length) break
+        if (attempt >= OPTIMIZE_ATTEMPTS) {
+          throw new Error(
+            `OPTIMIZE TABLE ${t} FINAL could not run after ${attempt} attempts: ${error.message}`,
+            { cause: error },
+          )
+        }
+      }
+    }
   }
+  await waitForMerges(client, database)
+  assertSettled(await tableStats(client, database), tables, check.expectedRows)
 }
 
 export async function readParams(

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs"
+import { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 
+import type { ClickHouseClient } from "@clickhouse/client"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -10,7 +12,13 @@ import {
   identityDictionaryDdl,
 } from "./candidates"
 import { benchTargets, resolveParams } from "./generator"
-import { assertBenchDatabase, scrubPassword } from "./loader"
+import {
+  assertBenchDatabase,
+  insertRows,
+  scrubPassword,
+  settledProblems,
+  type TableStat,
+} from "./loader"
 import {
   benchSpecs,
   buildSql,
@@ -19,6 +27,7 @@ import {
   lit,
   READ_MODES,
 } from "./queries"
+import { seededShuffle } from "./runner"
 
 const specs = benchSpecs(benchTargets(resolveParams({ rows: 100 })))
 const k1 = CANDIDATES[0]
@@ -166,5 +175,62 @@ describe("password scrubbing", () => {
     expect(scrubbed).not.toContain(password)
     expect(scrubbed).toBe("bad: PASSWORD '***' and ***")
     expect(scrubPassword("nothing", "")).toBe("nothing")
+  })
+})
+
+describe("insert path", () => {
+  it("hands the client a stream, never one giant array or string", async () => {
+    const calls: { values: unknown }[] = []
+    const fake = {
+      insert: (arg: { values: unknown }) => {
+        calls.push(arg)
+        return Promise.resolve()
+      },
+    } as unknown as ClickHouseClient
+    await insertRows(fake, "baliset_bench_x", "events_k1", [{ a: 1 }, { a: 2 }])
+    const values = calls[0]?.values
+    expect(values).toBeInstanceOf(Readable)
+    expect(Array.isArray(values)).toBe(false)
+    expect((values as Readable).readableObjectMode).toBe(true)
+  })
+})
+
+describe("settled check", () => {
+  const stat = (table: string, rows: number, max: number): TableStat => ({
+    table,
+    rows,
+    parts: max * 3,
+    compressedBytes: 1,
+    uncompressedBytes: 1,
+    partitions: 3,
+    maxPartsPerPartition: max,
+  })
+  it("accepts one part per partition with the expected rows", () => {
+    expect(
+      settledProblems([stat("a", 10, 1), stat("b", 10, 1)], ["a", "b"], 10),
+    ).toEqual([])
+  })
+  it("reports unmerged parts, wrong row counts and missing tables", () => {
+    const problems = settledProblems(
+      [stat("a", 10, 2), stat("b", 12, 1)],
+      ["a", "b", "c"],
+      10,
+    )
+    expect(problems).toHaveLength(3)
+    expect(problems[0]).toMatch(/a: 2 active parts/)
+    expect(problems[1]).toMatch(/b: 12 rows, expected 10/)
+    expect(problems[2]).toMatch(/c: no active parts/)
+  })
+})
+
+describe("execution order seed", () => {
+  it("is reproducible and changes with the order seed", () => {
+    const items = Array.from({ length: 30 }, (_, i) => i)
+    expect(seededShuffle(items, 1, ":settled")).toEqual(
+      seededShuffle(items, 1, ":settled"),
+    )
+    expect(seededShuffle(items, 1, "a:settled")).not.toEqual(
+      seededShuffle(items, 1, "b:settled"),
+    )
   })
 })

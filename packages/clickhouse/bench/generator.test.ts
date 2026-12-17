@@ -137,8 +137,8 @@ describe("generator", () => {
 
   it("chooses the batch size from the scale and honours an explicit one", () => {
     expect(resolveParams({ rows: 1_000_000 }).batchSize).toBe(100_000)
-    expect(resolveParams({ rows: 10_000_000 }).batchSize).toBe(1_000_000)
-    expect(resolveParams({ rows: 100_000_000 }).batchSize).toBe(1_000_000)
+    expect(resolveParams({ rows: 10_000_000 }).batchSize).toBe(500_000)
+    expect(resolveParams({ rows: 100_000_000 }).batchSize).toBe(500_000)
     expect(resolveParams({ rows: 10_000_000, batchSize: 5 }).batchSize).toBe(5)
   })
 

@@ -11,6 +11,7 @@ import {
   loadBench,
   readParams,
 } from "./loader"
+import { newRunId } from "./protocol"
 import { outputPaths, renderMarkdown, runBenchmark } from "./runner"
 
 async function main(): Promise<void> {
@@ -32,13 +33,25 @@ async function main(): Promise<void> {
       } else {
         params = resolveParams(config.params)
         console.log(`Generator parameters: ${JSON.stringify(params)}`)
-        const summary = await loadBench(
-          client,
-          params,
-          config.database,
-          log,
-          dictionaryCredentials(config.url),
-        )
+        let summary
+        try {
+          summary = await loadBench(
+            client,
+            params,
+            config.database,
+            log,
+            dictionaryCredentials(config.url),
+            config.insertConcurrency,
+          )
+        } catch (error) {
+          // A failed load still leaves a JSON record of the parameters and error.
+          mkdirSync(config.out, { recursive: true })
+          writeFileSync(
+            `${config.out.replace(/\/+$/, "")}/${newRunId()}-load-failed.json`,
+            `${JSON.stringify({ complete: false, step: "load", params, error: error instanceof Error ? error.message : String(error) }, null, 2)}\n`,
+          )
+          throw error
+        }
         console.log(
           `Loaded ${summary.uniqueEvents} unique events, ${summary.retryRows} retry rows, ${summary.links} links into ${summary.database}`,
         )
@@ -51,6 +64,7 @@ async function main(): Promise<void> {
         modes: config.modes,
         states: config.states,
         warmRuns: config.warmRuns,
+        orderSeed: config.orderSeed,
         queryTimeoutSeconds: config.queryTimeoutSeconds,
         log,
         // Written after each candidate and state; complete is false until the end.

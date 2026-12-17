@@ -4,11 +4,13 @@ import {
   type Candidate,
   type CandidateName,
   CANDIDATES,
+  DICTIONARY_LAYOUT,
   TRUTH_TABLE,
 } from "./candidates"
 import { benchTargets, type GeneratorParams, hash32, Rng } from "./generator"
 import {
   assertBenchDatabase,
+  assertSettled,
   dictionaryInfo,
   type DictionaryInfo,
   type LoadSummary,
@@ -59,6 +61,8 @@ export interface RunOptions {
   warmRuns: number
   /** Per-query max_execution_time in seconds. */
   queryTimeoutSeconds?: number
+  /** Mixed into the seed of the random execution order; recorded. */
+  orderSeed?: string
   /** Called with the partial report after each candidate and state. */
   onProgress?: (report: BenchReport) => void | Promise<void>
   log?: (message: string) => void
@@ -99,7 +103,11 @@ export interface BenchReport {
   runId: string
   /** false while the run is in progress (incremental output). */
   complete: boolean
-  environment: EnvironmentInfo
+  /** null only when capturing it failed (see error). */
+  environment: EnvironmentInfo | null
+  /** Set when the run failed; complete stays false. */
+  error?: string
+  orderSeed: string
   params: GeneratorParams
   load: LoadSummary | null
   dictionary: DictionaryInfo
@@ -208,16 +216,20 @@ export async function runBenchmark(
   let counter = 0
   const next = () => `${runId}:${counter++}`
 
-  const expected = await computeExpected(client, database, specs)
-  const truthRows = await rowCount(client, database, TRUTH_TABLE)
   const measurements: Measurement[] = []
+  const orderSeed = options.orderSeed ?? ""
   const report: BenchReport = {
     runId,
     complete: false,
-    environment: await captureEnvironment(client),
+    environment: null,
+    orderSeed,
     params,
-    load: await readLoad(client, database),
-    dictionary: await dictionaryInfo(client, database),
+    load: null,
+    dictionary: {
+      layout: DICTIONARY_LAYOUT,
+      bytesAllocated: 0,
+      elementCount: 0,
+    },
     candidates: candidates.map((c) => ({
       name: c.name,
       orderBy: c.orderBy.join(", "),
@@ -242,13 +254,20 @@ export async function runBenchmark(
       )
     }
   }
-  // Every progress write carries the server-side numbers collected so far.
-  const progress = async () => {
-    await finishTimings()
+  // Server-side numbers need SYSTEM FLUSH LOGS, which can trigger merges of
+  // the system log tables, so logs are attached only at the end of a state
+  // (and on failure); in-between writes carry wall-clock timings only.
+  const progress = async (withLogs: boolean) => {
+    if (withLogs) await finishTimings()
     await options.onProgress?.(report)
   }
 
   try {
+    report.environment = await captureEnvironment(client)
+    report.load = await readLoad(client, database)
+    report.dictionary = await dictionaryInfo(client, database)
+    const expected = await computeExpected(client, database, specs)
+    const truthRows = await rowCount(client, database, TRUTH_TABLE)
     for (const state of (["unmerged", "settled"] as const).filter((st) =>
       options.states.includes(st),
     )) {
@@ -273,6 +292,12 @@ export async function runBenchmark(
           client,
           database,
           candidates.map((c) => c.name),
+          { expectedRows: truthRows },
+        )
+        assertSettled(
+          await tableStats(client, database),
+          [TRUTH_TABLE],
+          truthRows,
         )
       }
       report.mergeWaits[state] = await waitForMerges(client, database)
@@ -288,7 +313,11 @@ export async function runBenchmark(
           }
         }
       }
-      const ordered = seededShuffle(combos, params.seed, state)
+      const ordered = seededShuffle(
+        combos,
+        params.seed,
+        `${orderSeed}:${state}`,
+      )
       const label = (c: Combo) =>
         `${c.candidate.name}/${c.mode}/${c.spec.id}/${c.joinForm}`
       report.executionOrder[state] = ordered.map(label)
@@ -356,15 +385,16 @@ export async function runBenchmark(
           medianWarmQueryMs: Number.NaN,
           medianWarmWallMs: median(m.warm.map((x) => x.wallMs)),
         })
-        if (++done % candidates.length === 0) await progress()
+        if (++done % candidates.length === 0) await progress(false)
       }
       log(`${state}: done`)
-      await progress()
+      await progress(true)
     }
   } catch (error) {
-    // Keep the timings gathered so far (complete stays false).
+    // Keep what was gathered so far; complete stays false.
+    report.error = error instanceof Error ? error.message : String(error)
     try {
-      await progress()
+      await progress(true)
     } catch {
       // The original error is the one that matters.
     }
@@ -372,7 +402,7 @@ export async function runBenchmark(
   }
 
   report.complete = true
-  await progress()
+  await progress(true)
   return report
 }
 
@@ -392,6 +422,9 @@ function mb(bytes: number | null): string {
 
 export function renderMarkdown(report: BenchReport): string {
   const env = report.environment
+  if (!env) {
+    return `# ClickHouse key benchmark ${report.runId}\n\n- Complete: false\n- Error: ${report.error ?? "unknown"}\n`
+  }
   const srv = env.server
   const gib = (n: number | null) =>
     n === null ? "?" : (n / 2 ** 30).toFixed(1)
@@ -401,12 +434,14 @@ export function renderMarkdown(report: BenchReport): string {
     "",
     `- Complete: ${report.complete}`,
     `- Date: ${env.capturedAt}`,
-    `- Harness commit: ${env.harnessCommit ?? "unknown"}`,
+    `- Harness commit: ${env.harnessCommit ?? "unknown"}${env.harnessDirty ? " (uncommitted changes in the working tree)" : ""}`,
+    ...(report.error ? [`- Error: ${report.error}`] : []),
+    `- Execution order seed: ${JSON.stringify(report.orderSeed)} (with the run seed)`,
     `- ClickHouse server: ${env.clickhouseVersion}, ${srv.logicalCores ?? "?"} logical cores, ${gib(srv.osMemoryTotalBytes)} GiB OS memory, max_threads ${srv.settings["max_threads"] ?? "?"}`,
     `- Client host (not the server): ${env.clientHost.cpuModel}, ${env.clientHost.cpuCores} cores, ${gib(env.clientHost.totalMemoryBytes)} GiB, ${env.clientHost.platform} ${env.clientHost.release} ${env.clientHost.arch}`,
     `- Parameters: ${JSON.stringify(report.params)}`,
     load
-      ? `- Loaded: ${load.uniqueEvents} unique events, ${load.retryRows} retry rows, ${load.links} link rows, ${load.distinctUsers} distinct users generated (of ${report.params.users} requested), batch size ${load.batchSize}`
+      ? `- Loaded: ${load.uniqueEvents} unique events, ${load.retryRows} retry rows, ${load.links} link rows, ${load.distinctUsers} distinct users generated (of ${report.params.users} requested), batch size ${load.batchSize}, insert concurrency ${load.insertConcurrency}, peak server memory per insert ${mb(Math.max(0, ...Object.values(load.peakInsertMemoryBytes)))} MiB`
       : "- Loaded: unknown",
     `- Identity dictionary: ${report.dictionary.layout}, ${report.dictionary.elementCount} elements, ${report.dictionary.bytesAllocated} bytes allocated`,
     `- Cold run: ${report.coldCaches.join("; ")} (OS page cache not dropped); warm: median of ${report.measurements.find((m) => m.cold)?.warm.length ?? 0} runs; per-query max_execution_time ${report.queryTimeoutSeconds} s`,
