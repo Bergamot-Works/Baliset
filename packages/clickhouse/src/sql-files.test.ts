@@ -1,0 +1,61 @@
+import { createHash } from "node:crypto"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { isAbsolute, join } from "node:path"
+
+import { afterEach, describe, expect, it } from "vitest"
+
+import { migrationsDir, readMigrationFiles } from "./sql-files"
+
+const dirs: string[] = []
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "baliset-sql-"))
+  dirs.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true })
+})
+
+describe("readMigrationFiles", () => {
+  it("returns files sorted by name with a sha256 checksum of the bytes", () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, "0002_b.sql"), "SELECT 2;\n")
+    writeFileSync(join(dir, "0001_a.sql"), "SELECT 1;\n")
+    const files = readMigrationFiles(dir)
+    expect(files.map((f) => f.name)).toEqual(["0001_a.sql", "0002_b.sql"])
+    expect(files[0]?.sql).toBe("SELECT 1;\n")
+    expect(files[0]?.checksum).toBe(
+      createHash("sha256").update("SELECT 1;\n").digest("hex"),
+    )
+  })
+
+  it("throws a clear error for a badly named file", () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, "0001_a.sql"), "SELECT 1")
+    writeFileSync(join(dir, "notes.sql"), "SELECT 2")
+    expect(() => readMigrationFiles(dir)).toThrow(
+      /Invalid migration file name "notes.sql"/,
+    )
+  })
+
+  it("rejects a non-sql extension and a directory entry", () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, "0001_a.txt"), "x")
+    expect(() => readMigrationFiles(dir)).toThrow(/0001_a.txt/)
+    const dir2 = tempDir()
+    mkdirSync(join(dir2, "0001_a.sql"))
+    expect(() => readMigrationFiles(dir2)).toThrow()
+  })
+
+  it("reads the real migrations in order", () => {
+    expect(isAbsolute(migrationsDir)).toBe(true)
+    expect(readMigrationFiles(migrationsDir).map((f) => f.name)).toEqual([
+      "0001_events.sql",
+      "0002_identity_links.sql",
+      "0003_identity_links_mv.sql",
+      "0004_identity_overrides.sql",
+      "0005_identity_mapping_view.sql",
+    ])
+  })
+})
