@@ -1,0 +1,73 @@
+import { mkdirSync, writeFileSync } from "node:fs"
+
+import { redactUrl } from "../src/client"
+import { parseCli } from "./args"
+import { resolveParams } from "./generator"
+import {
+  cleanBenchDatabases,
+  createBenchClient,
+  dictionaryCredentials,
+  dropBenchDatabase,
+  loadBench,
+  readParams,
+} from "./loader"
+import { outputPaths, renderMarkdown, runBenchmark } from "./runner"
+
+async function main(): Promise<void> {
+  const config = parseCli(process.argv.slice(2))
+  if (!config.url) throw new Error("CLICKHOUSE_URL is not set (or pass --url)")
+  console.log(`ClickHouse: ${redactUrl(config.url)}`)
+  const client = createBenchClient(config.url)
+  const log = (message: string) => console.log(message)
+  try {
+    if (config.command === "clean") {
+      const dropped = await cleanBenchDatabases(client)
+      console.log(`Dropped: ${dropped.join(", ") || "(none)"}`)
+      return
+    }
+    try {
+      let params
+      if (config.command === "run") {
+        params = await readParams(client, config.database)
+      } else {
+        params = resolveParams(config.params)
+        console.log(`Generator parameters: ${JSON.stringify(params)}`)
+        const summary = await loadBench(
+          client,
+          params,
+          config.database,
+          log,
+          dictionaryCredentials(config.url),
+        )
+        console.log(
+          `Loaded ${summary.uniqueEvents} unique events, ${summary.retryRows} retry rows, ${summary.links} links into ${summary.database}`,
+        )
+        if (config.command === "generate-and-load") return
+      }
+      const report = await runBenchmark(client, params, {
+        database: config.database,
+        candidates: config.candidates,
+        modes: config.modes,
+        states: config.states,
+        warmRuns: config.warmRuns,
+        log,
+      })
+      const paths = outputPaths(config.out, report)
+      mkdirSync(config.out, { recursive: true })
+      writeFileSync(paths.json, `${JSON.stringify(report, null, 2)}\n`)
+      const markdown = renderMarkdown(report)
+      writeFileSync(paths.markdown, markdown)
+      console.log(markdown)
+      console.log(`Wrote ${paths.json} and ${paths.markdown}`)
+    } finally {
+      if (config.dropAfter) await dropBenchDatabase(client, config.database)
+    }
+  } finally {
+    await client.close()
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error)
+  process.exit(1)
+})

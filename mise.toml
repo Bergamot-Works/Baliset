@@ -84,6 +84,14 @@ description = "ClickHouse tests against the local dev database (starts it if nee
 depends = ["db:up"]
 run = "CLICKHOUSE_URL=http://baliset:baliset@127.0.0.1:8123/baliset pnpm exec nx run @baliset/clickhouse:test --skip-nx-cache --output-style=static"
 
+[tasks."bench:clickhouse"]
+description = "ClickHouse sort-key benchmark, not part of CI (flags after --, e.g. --rows 10000000)"
+run = "CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/baliset} pnpm --filter @baliset/clickhouse exec tsx bench/run.ts"
+
+[tasks."bench:clickhouse:smoke"]
+description = "ClickHouse benchmark smoke run (50,000 rows) in a temporary database"
+run = "CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/baliset} pnpm --filter @baliset/clickhouse exec tsx bench/run.ts all --rows 50000 --database baliset_bench_smoke --drop-after"
+
 [tasks."test:ingest"]
 description = "test: ingest"
 run = "pnpm exec nx run @baliset/ingest:test"
