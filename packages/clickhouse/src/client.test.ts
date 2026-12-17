@@ -39,7 +39,14 @@ describe("redactUrl", () => {
   })
 
   it("throws on an invalid URL without echoing it", () => {
-    expect(() => redactUrl("not a url with secret")).toThrow()
+    let message = ""
+    try {
+      redactUrl("not a url with secret")
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error)
+    }
+    expect(message).not.toBe("")
+    expect(message).not.toContain("secret")
   })
 })
 

@@ -5,7 +5,8 @@ export interface ResetCheck {
 }
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"])
-const ALLOWED_DATABASE = /^(baliset|baliset_test_.+)$/
+const ALLOWED_DATABASE = /^(baliset|baliset_test_[A-Za-z0-9_]+)$/
+const PLAIN_IDENTIFIER = /^[A-Za-z0-9_]+$/
 
 export function databaseFromUrl(url: string): string {
   const path = decodeURIComponent(new URL(url).pathname.slice(1))
@@ -26,6 +27,13 @@ export function assertResetAllowed({
   if (allowNonLocal) return
   const parsed = new URL(url)
   const database = databaseFromUrl(url)
+  // Names that need quoting or percent-encoding could be read differently by
+  // the connection and by DROP/CREATE DATABASE, so they are refused.
+  if (!PLAIN_IDENTIFIER.test(database)) {
+    throw new Error(
+      `Refusing to reset database "${database}": the name must contain only letters, digits and underscores (override with --allow-non-local)`,
+    )
+  }
   if (!ALLOWED_DATABASE.test(database)) {
     throw new Error(
       `Refusing to reset database "${database}": only "baliset" and "baliset_test_*" are allowed (override with --allow-non-local)`,

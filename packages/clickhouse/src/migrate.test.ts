@@ -2,6 +2,7 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import type { ClickHouseClient } from "@clickhouse/client"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { createClickHouse } from "./client"
@@ -52,6 +53,33 @@ describe.skipIf(!adminUrl)("migration runner", () => {
     const dir = mkdtempSync(join(tmpdir(), "baliset-lock-"))
     dirs.push(dir)
     return dir
+  }
+
+  function twoFileDir(): string {
+    const dir = emptyDir()
+    writeFileSync(
+      join(dir, "0001_first.sql"),
+      "CREATE TABLE IF NOT EXISTS first (a UInt8) ENGINE = MergeTree ORDER BY a",
+    )
+    writeFileSync(
+      join(dir, "0002_second.sql"),
+      "CREATE TABLE IF NOT EXISTS second (a UInt8) ENGINE = MergeTree ORDER BY a",
+    )
+    return dir
+  }
+
+  // A client whose listed methods are replaced; the rest pass through.
+  function wrap(
+    client: ClickHouseClient,
+    overrides: Partial<ClickHouseClient>,
+  ): ClickHouseClient {
+    return new Proxy(client, {
+      get(target, prop) {
+        if (prop in overrides) return Reflect.get(overrides, prop)
+        const value: unknown = Reflect.get(target, prop)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
   }
 
   async function fresh(): Promise<TempDatabase> {
@@ -281,10 +309,64 @@ describe.skipIf(!adminUrl)("migration runner", () => {
           migrateToLatest(t.client, { dir, lockTtlMs: 1500 }),
         ).rejects.toThrow(/Lost the migration lock before recording 0001/)
         expect(await tables(t)).not.toContain("next")
+        // The slow statement ran but was never recorded.
+        expect(await tables(t)).toContain("slow")
+        expect(await count(t.client, "schema_migrations")).toBe(0)
       } finally {
         await t.dispose()
       }
     }, 20_000)
+
+    it("stops before applying the next file when the lock is lost between files", async () => {
+      const t = await fresh()
+      try {
+        const dir = twoFileDir()
+        // Drop every lock row right after 0001 is recorded.
+        const client = wrap(t.client, {
+          insert: async (...args) => {
+            const result = await t.client.insert(...args)
+            await t.client.command({
+              query: "DELETE FROM schema_migrations_lock WHERE 1",
+            })
+            return result
+          },
+        })
+        await expect(migrateToLatest(client, { dir })).rejects.toThrow(
+          /Lost the migration lock before applying 0002/,
+        )
+        expect(await tables(t)).not.toContain("second")
+        expect(await count(t.client, "schema_migrations")).toBe(1)
+      } finally {
+        await t.dispose()
+      }
+    })
+
+    it("keeps the migration error when releasing the lock also fails", async () => {
+      const t = await fresh()
+      try {
+        const dir = emptyDir()
+        writeFileSync(
+          join(dir, "0001_bad.sql"),
+          "CREATE TABLE IF NOT EXISTS bad (a NoSuchType) ENGINE = Memory",
+        )
+        const client = wrap(t.client, {
+          command: async (params) => {
+            if (params.query.startsWith("DELETE FROM schema_migrations_lock")) {
+              throw new Error("cleanup failed")
+            }
+            return t.client.command(params)
+          },
+        })
+        const error = await migrateToLatest(client, { dir }).catch(
+          (e: unknown) => e,
+        )
+        expect(error).toBeInstanceOf(Error)
+        expect((error as Error).message).not.toContain("cleanup failed")
+        expect((error as Error).message).toMatch(/NoSuchType|bad|Unknown/i)
+      } finally {
+        await t.dispose()
+      }
+    })
   })
 
   it("reset drops and recreates the database, then migrates", async () => {

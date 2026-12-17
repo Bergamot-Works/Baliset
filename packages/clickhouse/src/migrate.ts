@@ -13,7 +13,9 @@ import {
 
 // The lock is never renewed: a single statement that runs longer than the ttl
 // lets the lock expire, so another runner may overlap it. The ownership checks
-// below stop the slow runner at its next step, not mid-statement.
+// below stop the slow runner at its next step, not mid-statement. A statement
+// that outlives the ttl still succeeds but is then not recorded; re-running
+// `up` records it (idempotent DDL).
 export const DEFAULT_LOCK_TTL_MS = 10 * 60 * 1000
 
 export interface MigrateOptions {

@@ -33,13 +33,44 @@ function scan(sql: string): { code: string; semicolons: number } {
   return { code, semicolons }
 }
 
+// Replaces the contents of string literals and quoted identifiers so keyword
+// scans never see text inside them (a COMMENT 'drop column b' is not DDL).
+function maskStrings(code: string): string {
+  return code.replace(/(['"`])(?:\\.|(?!\1).)*\1/gs, (m) => {
+    const q = m[0] ?? ""
+    return `${q}${"_".repeat(m.length - 2)}${q}`
+  })
+}
+
+// Splits on commas that are outside parentheses (strings are already masked).
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === "(") depth++
+    else if (c === ")") depth--
+    else if (c === "," && depth === 0) {
+      parts.push(text.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(text.slice(start))
+  return parts.map((p) => p.trim())
+}
+
+const ALTER_PREFIX = /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[\w.`_]+\s+/i
+const GUARDED_COMMAND =
+  /^(ADD|DROP|MODIFY|RENAME|CLEAR|COMMENT)\s+(?:COLUMN|INDEX|PROJECTION|CONSTRAINT)\s+IF\s+(NOT\s+)?EXISTS\s/i
+
 // Problems that make a migration unsafe to re-run, or not a single statement.
 // DDL that cannot be made idempotent needs a guarded check in the runner; none
 // exists yet, so such a file must fail here.
 function lint(sql: string): string[] {
   const problems: string[] = []
   const { code, semicolons } = scan(sql)
-  const trimmed = code.trim()
+  const trimmed = maskStrings(code).trim()
   const trailing = trimmed.endsWith(";") ? 1 : 0
   if (trimmed === "") problems.push("file has no statement")
   if (semicolons - trailing > 0) problems.push("more than one statement")
@@ -57,28 +88,19 @@ function lint(sql: string): string[] {
       problems.push("DROP without IF EXISTS")
     }
   } else if (/^ALTER\s+TABLE\b/i.test(trimmed)) {
-    const commands = [
-      ...trimmed.matchAll(
-        /\b(ADD|DROP|MODIFY|RENAME|CLEAR|COMMENT|MATERIALIZE|UPDATE|DELETE|DETACH|ATTACH|REPLACE|FREEZE|FETCH|MOVE|APPLY)\s+(\w+)(\s+IF\s+(NOT\s+)?EXISTS\b)?/gi,
-      ),
-    ]
-    if (commands.length === 0) problems.push("ALTER with no known sub-command")
-    for (const m of commands) {
-      const verb = (m[1] ?? "").toUpperCase()
-      const object = (m[2] ?? "").toUpperCase()
-      const guard = m[3]
-      const hasNot = m[4] !== undefined
-      const guardable = ["COLUMN", "INDEX", "PROJECTION", "CONSTRAINT"]
-      let ok = false
-      if (guardable.includes(object)) {
-        if (verb === "ADD") ok = guard !== undefined && hasNot
-        else if (
-          ["DROP", "MODIFY", "RENAME", "CLEAR", "COMMENT"].includes(verb)
-        ) {
-          ok = guard !== undefined && !hasNot
+    const body = trimmed.replace(/;\s*$/, "")
+    const prefix = ALTER_PREFIX.exec(body)
+    if (!prefix) {
+      problems.push("ALTER TABLE not understood")
+    } else {
+      for (const command of splitTopLevel(body.slice(prefix[0].length))) {
+        const m = GUARDED_COMMAND.exec(command)
+        const verb = m?.[1]?.toUpperCase()
+        const wantsNot = verb === "ADD"
+        if (!m || (m[2] !== undefined) !== wantsNot) {
+          problems.push(`ALTER sub-command is not guarded: ${command}`)
         }
       }
-      if (!ok) problems.push(`ALTER ${verb} ${object} is not guarded`)
     }
   } else {
     problems.push("statement is not CREATE/DROP/ALTER with an idempotent guard")
@@ -95,17 +117,43 @@ describe("migration lint (self-check)", () => {
     ).toEqual([])
   })
 
-  it("flags unguarded or multiple statements", () => {
-    expect(lint("CREATE TABLE t (a Int8)")).toContain(
-      "CREATE without IF NOT EXISTS",
-    )
-    expect(lint("DROP TABLE t")).toContain("DROP without IF EXISTS")
-    expect(lint("ALTER TABLE t ADD COLUMN a Int8")).toHaveLength(1)
-    expect(lint("ALTER TABLE t DROP COLUMN IF EXISTS a")).toEqual([])
-    expect(lint("ALTER TABLE t ADD COLUMN IF NOT EXISTS a Int8")).toEqual([])
-    expect(lint("CREATE TABLE IF NOT EXISTS a (x Int8); SELECT 1")).toContain(
-      "more than one statement",
-    )
+  it.each([
+    "CREATE TABLE IF NOT EXISTS a (x Int8)",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS v TO t AS SELECT 1",
+    "DROP TABLE IF EXISTS t",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a Int8",
+    "ALTER TABLE t DROP COLUMN IF EXISTS a",
+    "ALTER TABLE t ADD INDEX IF NOT EXISTS i x TYPE minmax GRANULARITY 1",
+    "ALTER TABLE t DROP INDEX IF EXISTS i",
+    "ALTER TABLE t MODIFY COLUMN IF EXISTS b Int8",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a Int8, MODIFY COLUMN IF EXISTS b Int8",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a Decimal(10, 2) DEFAULT 1, DROP COLUMN IF EXISTS b",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a String COMMENT 'drop column b, reset setting x'",
+  ])("accepts: %s", (sql) => {
+    expect(lint(sql)).toEqual([])
+  })
+
+  it.each([
+    "CREATE TABLE t (a Int8)",
+    "CREATE OR REPLACE TABLE t (a Int8)",
+    "DROP TABLE t",
+    "ALTER TABLE t ADD COLUMN a Int8",
+    "ALTER TABLE t ADD INDEX i x TYPE minmax GRANULARITY 1",
+    "ALTER TABLE t DROP INDEX i",
+    "ALTER TABLE t MODIFY COLUMN a Int8",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a Int8, DROP COLUMN b",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a String, RESET SETTING x",
+    "ALTER TABLE t DELETE WHERE 1",
+    "RENAME TABLE a TO b",
+    "EXCHANGE TABLES a AND b",
+    "TRUNCATE TABLE t",
+    "INSERT INTO t VALUES (1)",
+    "DETACH TABLE t",
+    "SYSTEM FLUSH LOGS",
+    "CREATE TABLE IF NOT EXISTS a (x Int8); SELECT 1",
+    "",
+  ])("rejects: %s", (sql) => {
+    expect(lint(sql)).not.toEqual([])
   })
 })
 

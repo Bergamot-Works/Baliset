@@ -34,6 +34,18 @@ describe("assertResetAllowed", () => {
     }
   })
 
+  it("refuses names needing quoting or percent-encoding", () => {
+    for (const db of [
+      "baliset_test_a%60b",
+      "baliset_test_a%20b",
+      "baliset%2Ftest",
+    ]) {
+      expect(() => assertResetAllowed({ url: local(db), env: {} })).toThrow(
+        /only letters, digits and underscores/,
+      )
+    }
+  })
+
   it("refuses non-local hosts", () => {
     expect(() =>
       assertResetAllowed({
