@@ -16,29 +16,17 @@
 
 ## Benchmark
 
-### Run the ClickHouse benchmark at 100M rows
-
-**What:** Run the generator and benchmark at 100M rows and add a 100M section to ADR-0008 next to the 10M results.
-
-**Why:** #17 requires 10M and 100M rows. Only the 10M run is recorded: at 10M the sort-key gain shows as read volume (funnels read about 6 MB with the chosen key against about 51 MB with the date-first key) but not yet as time, and `FINAL` cost more on the partitioned table. 100M is where both should show whether they turn into time.
-
-**Context:** Use the default `--batch-size` (500,000); a first 100M load attempt with 1,000,000-row batches exhausted the memory of the dev server (7.8 GiB). Load and run in two steps (`generate-and-load`, then `run`) into `baliset_bench_100m`, without `--drop-after`, and copy the result JSON and markdown out of `packages/clickhouse/bench/out/`. Check the stored sizes, the partitioning cost under `FINAL`, and the identity join forms against the 10M numbers in ADR-0008.
-
-**Effort:** M
-**Priority:** P2
-**Depends on:** The ClickHouse tables and migration tooling story (#17) merged with the generator and benchmark.
-
 ### Run the ClickHouse benchmark at 1B rows
 
-**What:** After the 100M run is recorded, run the generator and benchmark at 1B rows on a machine with enough disk and time, and add the results to ADR-0008 or a follow-up note.
+**What:** Run the generator and benchmark at 1B rows on a machine with enough disk and time, and add the results to ADR-0008 or a follow-up note.
 
 **Why:** The #17 benchmark requires 10M and 100M rows only, so effects that appear only at billion-row scale (merge behaviour, index pruning) stay unmeasured unless someone owns the run.
 
-**Context:** The generator takes a row count, so this is a parameter change plus an environment. Disk use at 1B across the candidate tables is an unmeasured estimate of 100 to 150 GB; use the measured bytes per row from the 10M and 100M runs first.
+**Context:** The generator takes a row count, so this is a parameter change plus an environment. The 100M run measured 46.6 to 51.1 compressed bytes per stored row for the candidate tables as loaded and 52.4 to 55.5 bytes per row settled (38.2 for the reference). Projected linearly, 1B rows need about 52 to 56 GB per candidate table settled, about 250 GB for the four candidates and the reference together, plus free space for merges; the earlier estimate of 100 to 150 GB was too low. Expect long runs: at 100M on 2 cores the measurement run took about 5.5 hours, and `LIMIT 1 BY` and `FINAL` on unmerged data ran out of memory on a 7.8 GiB server, so use a larger server or drop those combinations.
 
 **Effort:** M
 **Priority:** P3
-**Depends on:** The 100M benchmark run recorded in ADR-0008.
+**Depends on:** Nothing; the 100M run is recorded in ADR-0008.
 
 ### Benchmark a PRIMARY KEY prefix of the events sort key
 
@@ -50,4 +38,16 @@
 
 **Effort:** S
 **Priority:** P3
-**Depends on:** The 100M benchmark run, so the comparison uses the same scale.
+**Depends on:** Nothing; the 100M run in ADR-0008 gives the baseline at the same scale.
+
+### Re-run key and partition timings on quieter, larger hardware
+
+**What:** Re-run the sort-key candidates (K1, K2, K3) and the partition comparison (K3 with plain `FINAL`, with `do_not_merge_across_partitions_select_final = 1`, and unpartitioned) at 100M rows on a dedicated server with more cores and memory, with more warm runs.
+
+**Why:** ADR-0008 chose the events sort key on bytes read. At 10M and 100M on a shared 2-core, 7.8 GiB host the elapsed times were too noisy to separate the keys (the same query on the same table varied from 598 to 18,095 ms between warm runs), so whether the read-volume advantage of K3 turns into time is unconfirmed. The same host could not run `LIMIT 1 BY` or unmerged `FINAL` on all queries without running out of memory.
+
+**Context:** The results and method are in ADR-0008. The 100M commands are in its benchmark section; `mise run bench:clickhouse:partitions` runs the 10M partition comparison; at 100M, run `bench:clickhouse` with the same `--candidates` and `--modes` flags. Record the hardware and the spread of the warm runs, not only the median.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** A machine that is not shared with other workloads.
