@@ -88,8 +88,8 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
   })
 
   // Retry invariant (D10): a retry must resend the identical timestamp date
-  // (the sort key uses toDate(timestamp)), event_name, distinct_id and
-  // environment. Anything else is a distinct row. These tests all reuse the
+  // (the sort key uses toDate(timestamp)), event_name and distinct_id;
+  // environment comes from the API key. Anything else is a distinct row. These tests all reuse the
   // same event_id, so they do not guard event_id being in the sort key; the
   // overlapping-batch test below does (distinct event_ids stay distinct).
   describe("retry invariant: a retry must resend identical timestamp date, event_name, distinct_id and environment", () => {
@@ -157,6 +157,23 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
     expect(await count(temp.client, ev())).toBe(4)
     await optimize()
     expect(await count(temp.client, ev())).toBe(3)
+  })
+
+  it("has the expected sorting and partition keys", async () => {
+    const rows = await queryRows<{
+      sorting_key: string
+      partition_key: string
+    }>(
+      temp.client,
+      `SELECT sorting_key, partition_key FROM system.tables WHERE database = '${temp.database}' AND name = 'events'`,
+    )
+    expect(rows).toEqual([
+      {
+        sorting_key:
+          "project_id, environment, event_name, toDate(timestamp), distinct_id, event_id",
+        partition_key: "toYYYYMM(timestamp)",
+      },
+    ])
   })
 
   it("does not configure insert deduplication in the events DDL", () => {
