@@ -56,7 +56,7 @@ Erasing a user deletes their events and their mapping rows, including the rows o
 
 ## Consequences
 
-- Every user-level query joins through the mapping. The cost is unmeasured and is part of the event table benchmark; so is whether `environment` belongs in the events sort key.
+- Every user-level query joins through the mapping. The cost is unmeasured and is part of the event table benchmark; so is whether `environment` belongs in the events sort key. Both are measured in ADR-0008, which keeps `environment` in the key.
 - API keys carry a project and an environment. Ingest resolves both from the key.
 - ~~The system-data schema has no organizations table.~~ Superseded by ADR-0006: projects belong to an organization.
 - ADR-0001 gains an additive `StoredEvent.environment`; `packages/schema` must follow.
