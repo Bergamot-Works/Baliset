@@ -136,7 +136,7 @@ describe("findDrift (fabricated inputs)", () => {
     expect(findDrift(f, c, cfg)).toEqual([])
   })
 
-  it("still reports a Nullable JSON column", () => {
+  it("reports a Nullable column even without a default", () => {
     const f: FieldDescriptor[] = [{ name: "a", absentable: true }]
     const c: ColumnRow[] = [
       { name: "a", type: "Nullable(String)", default_kind: "" },

@@ -1,6 +1,6 @@
 # 0008. ClickHouse tables, identity view and migrations
 
-Status: accepted · Date: 2026-12-17
+Status: accepted · Date: 2026-12-18
 
 ## Context
 
@@ -185,6 +185,8 @@ A separate 10M run (same generator, seed and parameters) loaded K3 with monthly 
 - Without a dedupe mode the partitioned and unpartitioned tables read within a few MB of each other and ran within noise.
 - Plain `FINAL` on the partitioned table read up to 4 times as much and, for trends, ran 8 to 10 times slower than on the unpartitioned table.
 - With the setting, the partitioned table read and ran like the unpartitioned one. The funnels still read 1.4 to 6.1 MB more, a few milliseconds at most.
+- Settled stored size at 10M rows: partitioned K3 539.6 MB compressed (1,504.8 MB uncompressed), unpartitioned K3 547.5 MB (1,500.3 MB), so the partitioned table was 1.5% smaller.
+- Merge time and merge memory were not compared between the partitioned and unpartitioned tables. The run measured only the wait for merges before the settled state (8 ms) and the insert-time memory peak (511 MB partitioned, 458 MB unpartitioned, both loaded unmerged, with 63 parts in 3 partitions against 21 parts in one).
 - Reproduce with `mise run bench:clickhouse:partitions`.
 
 ### Benchmark results (100M rows)

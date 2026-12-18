@@ -1,7 +1,10 @@
--- Sort key puts event_name before the date: at 10M rows funnel queries read
--- about 6 MB with this key versus about 51 MB with the date-first key.
--- Retention reads the same either way; stored size is 12% larger.
--- Monthly partitions stay for cheap retention drops.
+-- The sort key puts event_name before the date: funnels read about 7 to 10 times
+-- less data at 10M rows and about 2.6 to 3.7 times less at 100M rows. Stored size
+-- is 5 to 12 percent larger depending on scale. Monthly partitions stay for
+-- retention drops. Every FINAL read must set
+-- do_not_merge_across_partitions_select_final = 1 (safe because the sort key
+-- contains toDate(timestamp), so duplicates share a month; re-check if the key
+-- changes), otherwise partitioned FINAL reads are several times slower.
 CREATE TABLE IF NOT EXISTS events
 (
     project_id UUID,

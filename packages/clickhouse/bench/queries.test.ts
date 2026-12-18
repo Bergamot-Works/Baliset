@@ -12,7 +12,10 @@ import {
   CANDIDATES,
   EVENT_COLUMNS,
   identityDictionaryDdl,
+  identityLinksDdl,
+  identityMappingViewDdl,
   OPT_IN_CANDIDATES,
+  q,
 } from "./candidates"
 import { benchTargets, resolveParams } from "./generator"
 import {
@@ -32,7 +35,7 @@ import {
   READ_MODES,
   type ReadMode,
 } from "./queries"
-import { seededShuffle, unmergedMismatches } from "./runner"
+import { classifyOvercount, seededShuffle, unmergedMismatches } from "./runner"
 
 const specs = benchSpecs(benchTargets(resolveParams({ rows: 100 })))
 const k1 = CANDIDATES[0]
@@ -134,6 +137,37 @@ describe("candidates", () => {
       file.indexOf("\n)\nENGINE"),
     )
     expect(EVENT_COLUMNS.trim()).toBe(columns.trim())
+  })
+
+  it("builds the identity tables and view from sql/0002 and sql/0005", () => {
+    const sql = (file: string) =>
+      readFileSync(
+        fileURLToPath(new URL(`../sql/${file}`, import.meta.url)),
+        "utf8",
+      )
+    const db = q("baliset_bench_x")
+    // Only the names, the database qualifier, IF NOT EXISTS and the trailing
+    // semicolon legitimately differ; whitespace is collapsed.
+    const fromBench = (ddl: string) =>
+      ddl
+        .replaceAll(`${db}.`, "")
+        .replaceAll("identity_links_bench", "identity_links")
+        .replaceAll("identity_overrides_bench", "identity_overrides")
+        .replaceAll("identity_mapping_bench", "identity_mapping")
+        .replace(/\s+/g, " ")
+        .trim()
+    const fromSql = (ddl: string) =>
+      ddl
+        .replace(" IF NOT EXISTS", "")
+        .replace(/;\s*$/, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    expect(fromBench(identityLinksDdl("baliset_bench_x"))).toBe(
+      fromSql(sql("0002_identity_links.sql")),
+    )
+    expect(fromBench(identityMappingViewDdl("baliset_bench_x"))).toBe(
+      fromSql(sql("0005_identity_mapping_view.sql")),
+    )
   })
 
   it("matches the specified keys and partitioning", () => {
@@ -328,5 +362,49 @@ describe("optimize retry classification", () => {
   it("treats socket errors as transient and others not", () => {
     expect(isTransientOptimizeError(new Error("socket hang up"))).toBe(true)
     expect(isTransientOptimizeError(new Error("syntax error"))).toBe(false)
+  })
+})
+
+describe("classifyOvercount", () => {
+  const want = [
+    { event_name: "a", events: 10 },
+    { event_name: "b", events: 5 },
+  ]
+  it("labels more events than expected as an overcount", () => {
+    expect(
+      classifyOvercount(
+        [
+          { event_name: "a", events: 12 },
+          { event_name: "b", events: 5 },
+        ],
+        want,
+      ),
+    ).toEqual({ extraEvents: 2 })
+  })
+  it("treats fewer events or rows than expected as a failure", () => {
+    expect(
+      classifyOvercount(
+        [
+          { event_name: "a", events: 9 },
+          { event_name: "b", events: 7 },
+        ],
+        want,
+      ),
+    ).toBeNull()
+    expect(
+      classifyOvercount([{ event_name: "a", events: 10 }], want),
+    ).toBeNull()
+    expect(classifyOvercount([], want)).toBeNull()
+    expect(classifyOvercount(want, want)).toBeNull()
+  })
+  it("treats a wrong funnel or retention result as a failure", () => {
+    expect(classifyOvercount([5, 3, 2], [4, 3, 2])).toBeNull()
+    expect(classifyOvercount([4, 2], [4, 3])).toBeNull()
+    expect(
+      classifyOvercount(
+        [{ cohort: "2026-01-01", retained: [3, 2] }],
+        [{ cohort: "2026-01-01", retained: [2, 1] }],
+      ),
+    ).toBeNull()
   })
 })

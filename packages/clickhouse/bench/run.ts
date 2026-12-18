@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { getHeapStatistics } from "node:v8"
 
 import { redactUrl } from "../src/client"
-import { heapWarning, parseCli, USAGE } from "./args"
+import { assertBenchHostAllowed, heapWarning, parseCli, USAGE } from "./args"
 import { resolveParams } from "./generator"
 import {
   cleanBenchDatabases,
@@ -25,6 +25,7 @@ async function main(): Promise<void> {
     return
   }
   if (!config.url) throw new Error("CLICKHOUSE_URL is not set (or pass --url)")
+  assertBenchHostAllowed(config.url, config.allowNonLocal)
   console.log(`ClickHouse: ${redactUrl(config.url)}`)
   const client = createBenchClient(config.url)
   const log = (message: string) => console.log(message)

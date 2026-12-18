@@ -8,6 +8,10 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"])
 const ALLOWED_DATABASE = /^(baliset|baliset_test_[A-Za-z0-9_]+)$/
 const PLAIN_IDENTIFIER = /^[A-Za-z0-9_]+$/
 
+export function isLocalHost(url: string): boolean {
+  return LOCAL_HOSTS.has(new URL(url).hostname.replace(/^\[|\]$/g, ""))
+}
+
 export function databaseFromUrl(url: string): string {
   const path = decodeURIComponent(new URL(url).pathname.slice(1))
   return path === "" ? "default" : path

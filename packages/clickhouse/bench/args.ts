@@ -4,6 +4,7 @@ import { parseArgs } from "node:util"
 import type { GeneratorParams } from "./generator"
 import type { MergeState } from "./runner"
 
+import { isLocalHost } from "../src/reset-guard"
 import {
   ALL_CANDIDATE_NAMES,
   CANDIDATE_NAMES,
@@ -32,6 +33,7 @@ export interface CliConfig {
   orderSeed: string
   queryMaxMemoryBytes: number
   help: boolean
+  allowNonLocal: boolean
   dropAfter: boolean
   params: Partial<GeneratorParams>
 }
@@ -66,7 +68,7 @@ Options: --rows --seed --database --url --out --modes --candidates --states
   --warm-runs --query-timeout (s) --query-max-memory (bytes, default 5000000000)
   --batch-size --insert-concurrency --order-seed --projects --environments
   --event-names --users --days --start-date --link-density --retry-share
-  --funnel-share --returning-share --drop-after --help
+  --funnel-share --returning-share --drop-after --allow-non-local --help
 
 --modes and --candidates take comma-separated lists. Defaults:
   --modes none,final,limit1by    opt-in: final_nmp (FINAL plus
@@ -77,12 +79,27 @@ generate-and-load and all create exactly the named candidate tables (plus
 events_truth, which is always built and may be named); run measures the named
 ones, which must already exist in the database.
 
+The benchmark creates and drops baliset_bench* databases, so it refuses any
+host other than localhost, 127.0.0.1 and ::1 unless --allow-non-local is given.
+
 --drop-after drops the benchmark database only after a fully successful run,
 never after a failure (so a failed run can be inspected).
 
 Node heap: for --batch-size 1000000 or more, start with
 NODE_OPTIONS=--max-old-space-size=8192; a warning is printed when the heap
 limit is below 8 GiB.`
+
+// The benchmark creates and drops databases, so a remote host needs an
+// explicit --allow-non-local.
+export function assertBenchHostAllowed(
+  url: string,
+  allowNonLocal: boolean,
+): void {
+  if (allowNonLocal || isLocalHost(url)) return
+  throw new Error(
+    `Refusing to run the benchmark against host "${new URL(url).hostname}": only localhost, 127.0.0.1 and ::1 are allowed (override with --allow-non-local)`,
+  )
+}
 
 // Warning for large batches on a small Node heap, or null.
 export function heapWarning(
@@ -118,6 +135,7 @@ export function parseCli(
       "query-max-memory": { type: "string" },
       help: { type: "boolean" },
       "drop-after": { type: "boolean" },
+      "allow-non-local": { type: "boolean" },
       projects: { type: "string" },
       environments: { type: "string" },
       "event-names": { type: "string" },
@@ -180,6 +198,7 @@ export function parseCli(
     queryMaxMemoryBytes:
       num(values["query-max-memory"], "query-max-memory") ?? 5_000_000_000,
     help: values.help ?? false,
+    allowNonLocal: values["allow-non-local"] ?? false,
     queryTimeoutSeconds: num(values["query-timeout"], "query-timeout") ?? 600,
     dropAfter: values["drop-after"] ?? false,
     params,

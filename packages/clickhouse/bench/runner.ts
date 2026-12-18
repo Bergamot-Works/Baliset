@@ -43,6 +43,7 @@ import {
   type QuerySpec,
   type ReadMode,
   sameResult,
+  type TrendRow,
 } from "./queries"
 
 export type MergeState = "unmerged" | "settled"
@@ -199,12 +200,29 @@ function describe(result: QueryResult): string {
   return text.length > 400 ? `${text.slice(0, 400)}...` : text
 }
 
-function eventTotal(result: QueryResult): number | null {
-  const first = result[0]
-  if (first && typeof first === "object" && "events" in first) {
-    return (result as { events: number }[]).reduce((n, r) => n + r.events, 0)
+function isTrend(result: QueryResult): result is TrendRow[] {
+  return result.every(
+    (r) => typeof r === "object" && "events" in r && "event_name" in r,
+  )
+}
+
+// An unmerged table read without dedupe may only count more events than the
+// truth: a trend result with the same groups, every count at least the
+// expected one and at least one greater. Anything else (fewer rows, other
+// groups, a different funnel or retention result) is a real mismatch.
+export function classifyOvercount(
+  actual: QueryResult,
+  want: QueryResult,
+): { extraEvents: number } | null {
+  if (actual.length === 0 || actual.length !== want.length) return null
+  if (!isTrend(actual) || !isTrend(want)) return null
+  let extra = 0
+  for (const [i, a] of actual.entries()) {
+    const w = want[i]
+    if (!w || a.event_name !== w.event_name || a.events < w.events) return null
+    extra += a.events - w.events
   }
-  return result.length === 0 ? 0 : null
+  return extra > 0 ? { extraEvents: extra } : null
 }
 
 // Seeded Fisher-Yates, so the order is reproducible and recorded.
@@ -409,14 +427,16 @@ export async function runBenchmark(
         let check: Measurement["check"] = "ok"
         let overcount: Measurement["overcount"]
         if (!sameResult(actual, want)) {
-          if (state === "unmerged" && mode === "none") {
+          const over =
+            state === "unmerged" && mode === "none"
+              ? classifyOvercount(actual, want)
+              : null
+          if (over) {
             check = "overcount"
-            const a = eventTotal(actual)
-            const w = eventTotal(want)
             overcount = {
               expected: want,
               actual,
-              extraEvents: a !== null && w !== null ? a - w : null,
+              extraEvents: over.extraEvents,
             }
           } else {
             throw new Error(

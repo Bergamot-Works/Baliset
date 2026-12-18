@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import { redactUrl } from "../src/client"
-import { DEFAULT_OUT_DIR, parseCli, USAGE } from "./args"
+import {
+  assertBenchHostAllowed,
+  DEFAULT_OUT_DIR,
+  parseCli,
+  USAGE,
+} from "./args"
 import { type BenchReport, outputPaths } from "./runner"
 
 describe("cli arguments", () => {
@@ -108,5 +113,36 @@ describe("cli arguments", () => {
       json: "/tmp/out/bench1-rows10-seed2.json",
       markdown: "/tmp/out/bench1-rows10-seed2.md",
     })
+  })
+})
+
+describe("benchmark host check", () => {
+  it("allows local hosts", () => {
+    for (const url of [
+      "http://u:p@localhost:8123/baliset",
+      "http://127.0.0.1:8123/baliset",
+      "http://[::1]:8123/baliset",
+    ]) {
+      expect(() => assertBenchHostAllowed(url, false)).not.toThrow()
+    }
+  })
+
+  it("refuses a remote host", () => {
+    expect(() =>
+      assertBenchHostAllowed("http://u:p@ch.example.com:8123/baliset", false),
+    ).toThrow(/ch\.example\.com.*--allow-non-local/)
+  })
+
+  it("allows a remote host with --allow-non-local", () => {
+    const cfg = parseCli(["--allow-non-local"], {})
+    expect(cfg.allowNonLocal).toBe(true)
+    expect(parseCli([], {}).allowNonLocal).toBe(false)
+    expect(() =>
+      assertBenchHostAllowed("http://ch.example.com:8123/x", true),
+    ).not.toThrow()
+  })
+
+  it("is described in --help", () => {
+    expect(USAGE).toContain("--allow-non-local")
   })
 })
