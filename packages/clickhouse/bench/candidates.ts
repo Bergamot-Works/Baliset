@@ -1,13 +1,21 @@
 // Candidate sort keys for the events table. Columns match sql/0001_events.sql
 // (a test compares them), only the ORDER BY and PARTITION BY differ.
 
+// Default candidates: built by the loader and measured by the runner unless
+// --candidates names others.
 export const CANDIDATE_NAMES = [
   "events_k1",
   "events_k2",
   "events_k3",
   "events_k1_nopart",
 ] as const
-export type CandidateName = (typeof CANDIDATE_NAMES)[number]
+// Opt-in candidates: only built and measured when named in --candidates.
+export const OPT_IN_CANDIDATE_NAMES = ["events_k3_nopart"] as const
+export const ALL_CANDIDATE_NAMES = [
+  ...CANDIDATE_NAMES,
+  ...OPT_IN_CANDIDATE_NAMES,
+] as const
+export type CandidateName = (typeof ALL_CANDIDATE_NAMES)[number]
 
 export const TRUTH_TABLE = "events_truth"
 
@@ -19,7 +27,7 @@ export interface Candidate {
   partitioned: boolean
 }
 
-export const CANDIDATES: readonly Candidate[] = [
+const DEFAULT_CANDIDATES: readonly Candidate[] = [
   {
     name: "events_k1",
     label:
@@ -75,8 +83,31 @@ export const CANDIDATES: readonly Candidate[] = [
   },
 ]
 
+export const OPT_IN_CANDIDATES: readonly Candidate[] = [
+  {
+    name: "events_k3_nopart",
+    label: "K3 without partitioning",
+    orderBy: [
+      "project_id",
+      "environment",
+      "event_name",
+      "toDate(timestamp)",
+      "distinct_id",
+      "event_id",
+    ],
+    partitioned: false,
+  },
+]
+
+/** The default candidates (the opt-in ones are in OPT_IN_CANDIDATES). */
+export const CANDIDATES: readonly Candidate[] = DEFAULT_CANDIDATES
+export const ALL_CANDIDATES: readonly Candidate[] = [
+  ...DEFAULT_CANDIDATES,
+  ...OPT_IN_CANDIDATES,
+]
+
 export function candidateByName(name: string): Candidate {
-  const found = CANDIDATES.find((c) => c.name === name)
+  const found = ALL_CANDIDATES.find((c) => c.name === name)
   if (!found) throw new Error(`Unknown candidate: ${name}`)
   return found
 }

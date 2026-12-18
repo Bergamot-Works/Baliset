@@ -2,8 +2,12 @@ import type { BenchTargets } from "./generator"
 
 import { q } from "./candidates"
 
+// Default read modes. final_nmp is opt-in (only measured when named in
+// --modes): FINAL plus do_not_merge_across_partitions_select_final = 1.
 export const READ_MODES = ["none", "final", "limit1by"] as const
-export type ReadMode = (typeof READ_MODES)[number]
+export const OPT_IN_READ_MODES = ["final_nmp"] as const
+export const ALL_READ_MODES = [...READ_MODES, ...OPT_IN_READ_MODES] as const
+export type ReadMode = (typeof ALL_READ_MODES)[number]
 
 export const IDENTITY_FORMS = ["join", "any_join", "dict"] as const
 export type JoinForm = "none" | (typeof IDENTITY_FORMS)[number]
@@ -153,6 +157,7 @@ function source(spec: QuerySpec, ctx: SqlContext): string {
     case "none":
       return `${table} AS e`
     case "final":
+    case "final_nmp":
       return `${table} AS e FINAL`
     case "limit1by":
       return `(SELECT ${columns(spec).join(", ")} FROM ${table} WHERE ${filters(spec, "")} ORDER BY received_at DESC LIMIT 1 BY ${ctx.dedupeKey.join(", ")}) AS e`
@@ -181,11 +186,20 @@ function funnelInner(spec: QuerySpec, ctx: SqlContext): string {
   return `SELECT coalesce(m.distinct_id, e.distinct_id) AS uid, ${ts} FROM ${from} ${join} ${mappingSubquery(spec, ctx)} AS m ON e.distinct_id = m.anonymous_id WHERE ${where}`
 }
 
+// final_nmp stops FINAL from merging rows across partitions. That is safe
+// here: duplicates share the full sort key, so they share toDate(timestamp)
+// and therefore the same month (the partition key is toYYYYMM(timestamp)),
+// which means duplicates never span partitions.
+export const FINAL_NMP_SETTING =
+  "do_not_merge_across_partitions_select_final = 1"
+
 export function buildSql(spec: QuerySpec, ctx: SqlContext): string {
-  const settings =
-    spec.identity && ctx.joinForm !== "none"
-      ? " SETTINGS join_use_nulls = 1"
-      : ""
+  const parts: string[] = []
+  if (spec.identity && ctx.joinForm !== "none") {
+    parts.push("join_use_nulls = 1")
+  }
+  if (ctx.mode === "final_nmp") parts.push(FINAL_NMP_SETTING)
+  const settings = parts.length ? ` SETTINGS ${parts.join(", ")}` : ""
   switch (spec.kind) {
     case "funnel": {
       const conds = spec.steps.map((s) => `event_name = ${lit(s)}`).join(", ")
@@ -197,10 +211,10 @@ export function buildSql(spec: QuerySpec, ctx: SqlContext): string {
       // day; the equivalent used here collects each user's active days and
       // tests cohort + k directly.
       const days = spec.retentionDays + 1
-      return `SELECT cohort, sumForEach(arrayMap(k -> toUInt8(has(days, cohort + k)), range(${days}))) AS retained FROM (SELECT uid, min(d) AS cohort, groupUniqArray(d) AS days FROM (SELECT e.distinct_id AS uid, toDate(e.timestamp) AS d FROM ${source(spec, ctx)} WHERE ${filters(spec, "e.")}) GROUP BY uid) GROUP BY cohort ORDER BY cohort`
+      return `SELECT cohort, sumForEach(arrayMap(k -> toUInt8(has(days, cohort + k)), range(${days}))) AS retained FROM (SELECT uid, min(d) AS cohort, groupUniqArray(d) AS days FROM (SELECT e.distinct_id AS uid, toDate(e.timestamp) AS d FROM ${source(spec, ctx)} WHERE ${filters(spec, "e.")}) GROUP BY uid) GROUP BY cohort ORDER BY cohort${settings}`
     }
     case "trend":
-      return `SELECT e.event_name AS event_name, count() AS events FROM ${source(spec, ctx)} WHERE ${filters(spec, "e.")} GROUP BY event_name ORDER BY event_name`
+      return `SELECT e.event_name AS event_name, count() AS events FROM ${source(spec, ctx)} WHERE ${filters(spec, "e.")} GROUP BY event_name ORDER BY event_name${settings}`
   }
 }
 

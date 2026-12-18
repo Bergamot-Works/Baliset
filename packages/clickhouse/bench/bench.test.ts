@@ -403,3 +403,81 @@ describe.skipIf(!adminUrl)("benchmark harness against ClickHouse", () => {
     }
   })
 })
+
+describe.skipIf(!adminUrl)("opt-in candidate and read mode", () => {
+  const database = `baliset_bench_test_optin_${randomUUID().replaceAll("-", "")}`
+  const tiny = resolveParams({
+    rows: 1500,
+    users: 150,
+    seed: 11,
+    days: 60,
+    projects: 2,
+    retryShare: 0.15,
+    linkDensity: 0.5,
+    batchSize: 700,
+  })
+  const tinySpecs = benchSpecs(benchTargets(tiny))
+  let client: ClickHouseClient
+
+  beforeAll(async () => {
+    const url = adminUrl ?? ""
+    client = createBenchClient(url)
+    await loadBench(
+      client,
+      tiny,
+      database,
+      undefined,
+      dictionaryCredentials(url),
+      1,
+      ["events_k3", "events_k3_nopart"],
+    )
+  }, 120_000)
+  afterAll(async () => {
+    try {
+      await dropBenchDatabase(client, database)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it("creates exactly the named candidates, K3 unpartitioned without partitions", async () => {
+    const tables = (await tableStats(client, database)).map((s) => s.table)
+    expect(tables).toContain("events_k3_nopart")
+    expect(tables).toContain("events_k3")
+    expect(tables).not.toContain("events_k1")
+    const nopart = (await tableStats(client, database)).find(
+      (s) => s.table === "events_k3_nopart",
+    )
+    expect(nopart?.partitions).toBe(1)
+  })
+
+  it("final and final_nmp equal the oracle on both candidates, unmerged and settled", async () => {
+    const report = await runBenchmark(client, tiny, {
+      database,
+      candidates: ["events_k3", "events_k3_nopart"],
+      modes: ["final", "final_nmp"],
+      states: ["unmerged", "settled"],
+      warmRuns: 1,
+    })
+    const data = collectOracleData(tiny)
+    expect(report.measurements.length).toBeGreaterThan(0)
+    for (const m of report.measurements) {
+      expect(m.check, `${m.candidate}/${m.state}/${m.mode}/${m.query}`).toBe(
+        "ok",
+      )
+      expect(
+        m.sql.includes("do_not_merge_across_partitions_select_final"),
+      ).toBe(m.mode === "final_nmp")
+    }
+    for (const spec of tinySpecs) {
+      expect(oracleResult(data, spec)).toBeDefined()
+    }
+    expect(new Set(report.measurements.map((m) => m.mode))).toEqual(
+      new Set(["final", "final_nmp"]),
+    )
+    expect(new Set(report.measurements.map((m) => m.candidate))).toEqual(
+      new Set(["events_k3", "events_k3_nopart"]),
+    )
+    expect(report.skippedStates).toEqual([])
+  }, 120_000)
+})

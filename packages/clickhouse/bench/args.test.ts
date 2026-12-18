@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { redactUrl } from "../src/client"
-import { DEFAULT_OUT_DIR, parseCli } from "./args"
+import { DEFAULT_OUT_DIR, parseCli, USAGE } from "./args"
 import { type BenchReport, outputPaths } from "./runner"
 
 describe("cli arguments", () => {
@@ -25,6 +25,37 @@ describe("cli arguments", () => {
       parseCli(["--order-seed", "x", "--insert-concurrency", "2"], {}),
     ).toMatchObject({ orderSeed: "x", insertConcurrency: 2 })
     expect(parseCli(["--query-timeout", "30"], {}).queryTimeoutSeconds).toBe(30)
+  })
+
+  it("keeps the default candidate and mode lists exactly", () => {
+    const cfg = parseCli([], {})
+    expect(cfg.candidates).toEqual([
+      "events_k1",
+      "events_k2",
+      "events_k3",
+      "events_k1_nopart",
+    ])
+    expect(cfg.modes).toEqual(["none", "final", "limit1by"])
+  })
+
+  it("opts in to events_k3_nopart and final_nmp only when named", () => {
+    const cfg = parseCli(
+      [
+        "--candidates",
+        "events_k3,events_k3_nopart,events_truth",
+        "--modes",
+        "none,final,final_nmp",
+      ],
+      {},
+    )
+    // events_truth is always built, so it is accepted and dropped.
+    expect(cfg.candidates).toEqual(["events_k3", "events_k3_nopart"])
+    expect(cfg.modes).toEqual(["none", "final", "final_nmp"])
+    expect(() => parseCli(["--candidates", "events_x"], {})).toThrow(
+      /Unknown candidate/,
+    )
+    expect(USAGE).toContain("events_k3_nopart")
+    expect(USAGE).toContain("final_nmp")
   })
 
   it("parses flags and subsets", () => {

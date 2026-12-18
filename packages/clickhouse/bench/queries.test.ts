@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest"
 
 import { heapWarning, USAGE } from "./args"
 import {
+  CANDIDATE_NAMES,
   candidateDdl,
   CANDIDATES,
   EVENT_COLUMNS,
   identityDictionaryDdl,
+  OPT_IN_CANDIDATES,
 } from "./candidates"
 import { benchTargets, resolveParams } from "./generator"
 import {
@@ -28,6 +30,7 @@ import {
   joinFormsFor,
   lit,
   READ_MODES,
+  type ReadMode,
 } from "./queries"
 import { seededShuffle, unmergedMismatches } from "./runner"
 
@@ -39,7 +42,7 @@ const ctx = {
   dedupeKey: k1?.orderBy ?? [],
 }
 
-function sql(id: string, mode: (typeof READ_MODES)[number], joinForm = "none") {
+function sql(id: string, mode: ReadMode, joinForm = "none") {
   const spec = specs.find((s) => s.id === id)
   if (!spec) throw new Error(id)
   return buildSql(spec, {
@@ -63,6 +66,25 @@ describe("query building", () => {
       "ORDER BY received_at DESC LIMIT 1 BY project_id, environment, toDate(timestamp), event_name, distinct_id, event_id",
     )
     expect(limit).not.toContain("FINAL")
+  })
+
+  it("adds the partition setting to final_nmp only", () => {
+    const setting = "do_not_merge_across_partitions_select_final = 1"
+    expect(sql("funnel3_env", "final_nmp")).toContain(
+      "FROM `baliset_bench_x`.`events_k1` AS e FINAL WHERE",
+    )
+    expect(sql("trend_env", "final_nmp")).toMatch(
+      new RegExp(` SETTINGS ${setting}$`),
+    )
+    expect(sql("funnel3_env_identity", "final_nmp", "join")).toContain(
+      `SETTINGS join_use_nulls = 1, ${setting}`,
+    )
+    for (const mode of READ_MODES) {
+      expect(sql("trend_env", mode)).not.toContain("do_not_merge")
+    }
+    expect(sql("funnel3_env_identity", "final", "join")).toMatch(
+      /SETTINGS join_use_nulls = 1$/,
+    )
   })
 
   it("filters environment only for the environment queries", () => {
@@ -134,6 +156,27 @@ describe("candidates", () => {
     for (const c of CANDIDATES) {
       expect(ddl(c.name)).toContain("ReplacingMergeTree(received_at)")
     }
+  })
+
+  it("defines events_k3_nopart as K3 without partitioning, opt-in", () => {
+    const c = OPT_IN_CANDIDATES.find((x) => x.name === "events_k3_nopart")
+    if (!c) throw new Error("events_k3_nopart")
+    const ddl = candidateDdl("baliset_bench_x", c)
+    expect(ddl).not.toContain("PARTITION BY")
+    expect(ddl).toContain(
+      "ORDER BY (project_id, environment, event_name, toDate(timestamp), distinct_id, event_id)",
+    )
+    expect(ddl).toContain("ReplacingMergeTree(received_at)")
+    const k3 = CANDIDATES.find((x) => x.name === "events_k3")
+    expect(c.orderBy).toEqual(k3?.orderBy)
+    expect(CANDIDATES.map((x) => x.name)).not.toContain("events_k3_nopart")
+    expect([...CANDIDATE_NAMES]).toEqual([
+      "events_k1",
+      "events_k2",
+      "events_k3",
+      "events_k1_nopart",
+    ])
+    expect([...READ_MODES]).toEqual(["none", "final", "limit1by"])
   })
 
   it("quotes credentials in the dictionary source", () => {

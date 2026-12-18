@@ -4,9 +4,14 @@ import { parseArgs } from "node:util"
 import type { GeneratorParams } from "./generator"
 import type { MergeState } from "./runner"
 
-import { CANDIDATE_NAMES, type CandidateName } from "./candidates"
+import {
+  ALL_CANDIDATE_NAMES,
+  CANDIDATE_NAMES,
+  type CandidateName,
+  TRUTH_TABLE,
+} from "./candidates"
 import { assertBenchDatabase } from "./loader"
-import { READ_MODES, type ReadMode } from "./queries"
+import { ALL_READ_MODES, READ_MODES, type ReadMode } from "./queries"
 
 export const COMMANDS = ["generate-and-load", "run", "all", "clean"] as const
 export type Command = (typeof COMMANDS)[number]
@@ -35,8 +40,9 @@ function list<T extends string>(
   value: string | undefined,
   allowed: readonly T[],
   what: string,
+  defaults: readonly T[] = allowed,
 ): T[] {
-  if (value === undefined) return [...allowed]
+  if (value === undefined) return [...defaults]
   return value.split(",").map((item) => {
     const found = allowed.find((a) => a === item.trim())
     if (!found) {
@@ -61,6 +67,15 @@ Options: --rows --seed --database --url --out --modes --candidates --states
   --batch-size --insert-concurrency --order-seed --projects --environments
   --event-names --users --days --start-date --link-density --retry-share
   --funnel-share --returning-share --drop-after --help
+
+--modes and --candidates take comma-separated lists. Defaults:
+  --modes none,final,limit1by    opt-in: final_nmp (FINAL plus
+    do_not_merge_across_partitions_select_final = 1)
+  --candidates events_k1,events_k2,events_k3,events_k1_nopart
+    opt-in: events_k3_nopart (K3 without partitioning)
+generate-and-load and all create exactly the named candidate tables (plus
+events_truth, which is always built and may be named); run measures the named
+ones, which must already exist in the database.
 
 --drop-after drops the benchmark database only after a fully successful run,
 never after a failure (so a failed run can be inspected).
@@ -148,8 +163,13 @@ export function parseCli(
     url: values.url ?? env["CLICKHOUSE_URL"],
     out: values.out ?? DEFAULT_OUT_DIR,
     database,
-    modes: list(values.modes, READ_MODES, "mode"),
-    candidates: list(values.candidates, CANDIDATE_NAMES, "candidate"),
+    modes: list(values.modes, ALL_READ_MODES, "mode", READ_MODES),
+    candidates: list(
+      values.candidates,
+      [...ALL_CANDIDATE_NAMES, TRUTH_TABLE],
+      "candidate",
+      CANDIDATE_NAMES,
+    ).filter((name): name is CandidateName => name !== TRUTH_TABLE),
     states: list(values.states, ["unmerged", "settled"] as const, "state"),
     warmRuns: num(values["warm-runs"], "warm-runs") ?? 3,
     insertConcurrency: Math.max(

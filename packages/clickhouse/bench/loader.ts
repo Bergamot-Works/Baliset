@@ -8,7 +8,11 @@ import {
 } from "@clickhouse/client"
 
 import {
+  ALL_CANDIDATES,
+  type Candidate,
+  candidateByName,
   candidateDdl,
+  type CandidateName,
   CANDIDATES,
   type DictionaryCredentials,
   identityDictionaryDdl,
@@ -184,7 +188,7 @@ export async function assertPartsWithinLimit(
   database: string,
   limit: number = MAX_PARTS_PER_PARTITION,
 ): Promise<void> {
-  const names = new Set<string>(CANDIDATES.map((c) => c.name))
+  const names = new Set<string>(ALL_CANDIDATES.map((c) => c.name))
   for (const s of await tableStats(client, database)) {
     if (names.has(s.table) && s.maxPartsPerPartition > limit) {
       throw new Error(
@@ -322,11 +326,16 @@ export async function loadBench(
   log: (message: string) => void = () => undefined,
   credentials?: DictionaryCredentials,
   insertConcurrency = 1,
+  candidateNames?: readonly CandidateName[],
 ): Promise<LoadSummary> {
   assertBenchDatabase(database)
+  // Default: the default candidates; opt-in ones only when named.
+  const candidates: readonly Candidate[] = candidateNames
+    ? candidateNames.map((n) => candidateByName(n))
+    : CANDIDATES
   await client.command({ query: `DROP DATABASE IF EXISTS ${q(database)}` })
   await client.command({ query: `CREATE DATABASE ${q(database)}` })
-  for (const c of CANDIDATES) {
+  for (const c of candidates) {
     await client.command({ query: candidateDdl(database, c) })
   }
   // Merges stay off while loading so duplicates survive for the "unmerged"
@@ -343,7 +352,7 @@ export async function loadBench(
   // The truth table is settled after loading, but its merges stay off too, so
   // load-time server memory is not shared with background merges.
   await stopMerges(client, database, [
-    ...CANDIDATES.map((c) => c.name),
+    ...candidates.map((c) => c.name),
     TRUTH_TABLE,
   ])
   await insertRows(client, database, "bench_meta", [
@@ -359,7 +368,7 @@ export async function loadBench(
     if (batch.kind === "events") {
       // Same rows into every candidate and the truth table, one insert each.
       await runLimited(
-        [...CANDIDATES.map((c) => c.name), TRUTH_TABLE].map(
+        [...candidates.map((c) => c.name), TRUTH_TABLE].map(
           (t) => () =>
             insertRows(client, database, t, batch.rows, `${loadId}:${t}`),
         ),
@@ -371,7 +380,7 @@ export async function loadBench(
     } else if (batch.kind === "retries") {
       // Separate inserts, so retries land in their own parts.
       await runLimited(
-        CANDIDATES.map(
+        candidates.map(
           (c) => () =>
             insertRows(
               client,

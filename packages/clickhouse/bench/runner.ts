@@ -1,9 +1,9 @@
 import type { ClickHouseClient } from "@clickhouse/client"
 
 import {
+  ALL_CANDIDATES,
   type Candidate,
   type CandidateName,
-  CANDIDATES,
   DICTIONARY_LAYOUT,
   TRUTH_TABLE,
 } from "./candidates"
@@ -242,7 +242,7 @@ export async function runBenchmark(
   const attachLogs = options.attachLogs ?? attachQueryLog
   const log = options.log ?? (() => undefined)
   assertBenchDatabase(database)
-  const candidates: Candidate[] = CANDIDATES.filter((c) =>
+  const candidates: Candidate[] = ALL_CANDIDATES.filter((c) =>
     options.candidates.includes(c.name),
   )
   const specs = benchSpecs(benchTargets(params))

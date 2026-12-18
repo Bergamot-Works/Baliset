@@ -56,6 +56,7 @@ async function main(): Promise<void> {
             log,
             dictionaryCredentials(config.url),
             config.insertConcurrency,
+            config.candidates,
           )
         } catch (error) {
           // A failed load still leaves a JSON record of the parameters and error.

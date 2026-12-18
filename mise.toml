@@ -92,6 +92,10 @@ run = "CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/ba
 description = "ClickHouse benchmark smoke run (50,000 rows) in a temporary database"
 run = "CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/baliset} pnpm --filter @baliset/clickhouse exec tsx bench/run.ts all --rows 50000 --database baliset_bench_smoke --drop-after"
 
+[tasks."bench:clickhouse:partitions"]
+description = "ClickHouse partition comparison at 10,000,000 rows (K3 partitioned, with do_not_merge_across_partitions_select_final, and unpartitioned); long-running, not part of CI"
+run = "CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/baliset} pnpm --filter @baliset/clickhouse exec tsx bench/run.ts all --rows 10000000 --database baliset_bench_parts --candidates events_k3,events_k3_nopart,events_truth --modes none,final,final_nmp --states settled --out bench/out/partitions"
+
 [tasks."test:ingest"]
 description = "test: ingest"
 run = "pnpm exec nx run @baliset/ingest:test"
