@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 
 import { heapWarning, USAGE } from "./args"
 import {
+  type Candidate,
   CANDIDATE_NAMES,
   candidateDdl,
   CANDIDATES,
@@ -22,6 +23,7 @@ import {
   assertBenchDatabase,
   insertRows,
   isTransientOptimizeError,
+  parseTableStatRows,
   scrubPassword,
   settledProblems,
   type TableStat,
@@ -211,6 +213,52 @@ describe("candidates", () => {
       "events_k1_nopart",
     ])
     expect([...READ_MODES]).toEqual(["none", "final", "limit1by"])
+  })
+
+  it("defines events_k3_pk as K3 with a shorter PRIMARY KEY, opt-in", () => {
+    const c = OPT_IN_CANDIDATES.find((x) => x.name === "events_k3_pk")
+    if (!c) throw new Error("events_k3_pk")
+    const ddl = candidateDdl("baliset_bench_x", c)
+    expect(ddl).toContain("PARTITION BY toYYYYMM(timestamp)")
+    expect(ddl).toContain("ReplacingMergeTree(received_at)")
+    expect(ddl).toContain(
+      "ORDER BY (project_id, environment, event_name, toDate(timestamp), distinct_id, event_id)\nPRIMARY KEY (project_id, environment, event_name, toDate(timestamp))",
+    )
+    const k3 = CANDIDATES.find((x) => x.name === "events_k3")
+    expect(c.orderBy).toEqual(k3?.orderBy)
+    expect(c.partitioned).toBe(true)
+    expect(CANDIDATES.map((x) => x.name)).not.toContain("events_k3_pk")
+    expect(candidateDdl("baliset_bench_x", k3 as Candidate)).not.toContain(
+      "PRIMARY KEY",
+    )
+  })
+
+  it("maps primary index size and marks from system.parts rows", () => {
+    const [a, b] = parseTableStatRows([
+      {
+        table: "t",
+        rows: "10",
+        parts: "2",
+        compressed: "5",
+        uncompressed: "9",
+        partitions: "1",
+        max_parts: "2",
+        pk_bytes: "1234",
+        marks: "7",
+      },
+      {
+        table: "u",
+        rows: "1",
+        parts: "1",
+        compressed: "1",
+        uncompressed: "1",
+        partitions: "1",
+        max_parts: "1",
+      },
+    ])
+    expect(a).toMatchObject({ primaryKeyBytes: 1234, marks: 7, rows: 10 })
+    expect(b?.primaryKeyBytes).toBeUndefined()
+    expect(b?.marks).toBeUndefined()
   })
 
   it("quotes credentials in the dictionary source", () => {

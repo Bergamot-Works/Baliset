@@ -10,7 +10,10 @@ export const CANDIDATE_NAMES = [
   "events_k1_nopart",
 ] as const
 // Opt-in candidates: only built and measured when named in --candidates.
-export const OPT_IN_CANDIDATE_NAMES = ["events_k3_nopart"] as const
+export const OPT_IN_CANDIDATE_NAMES = [
+  "events_k3_nopart",
+  "events_k3_pk",
+] as const
 export const ALL_CANDIDATE_NAMES = [
   ...CANDIDATE_NAMES,
   ...OPT_IN_CANDIDATE_NAMES,
@@ -25,6 +28,8 @@ export interface Candidate {
   /** Sort key expressions; also the LIMIT 1 BY dedupe key. */
   orderBy: readonly string[]
   partitioned: boolean
+  /** Explicit PRIMARY KEY (a prefix of orderBy); absent means the sort key. */
+  primaryKey?: readonly string[]
 }
 
 const DEFAULT_CANDIDATES: readonly Candidate[] = [
@@ -97,6 +102,25 @@ export const OPT_IN_CANDIDATES: readonly Candidate[] = [
     ],
     partitioned: false,
   },
+  {
+    name: "events_k3_pk",
+    label: "K3 with PRIMARY KEY (project, environment, event_name, date)",
+    orderBy: [
+      "project_id",
+      "environment",
+      "event_name",
+      "toDate(timestamp)",
+      "distinct_id",
+      "event_id",
+    ],
+    partitioned: true,
+    primaryKey: [
+      "project_id",
+      "environment",
+      "event_name",
+      "toDate(timestamp)",
+    ],
+  },
 ]
 
 /** The default candidates (the opt-in ones are in OPT_IN_CANDIDATES). */
@@ -137,7 +161,7 @@ export function candidateDdl(database: string, candidate: Candidate): string {
     ${EVENT_COLUMNS}
 )
 ENGINE = ReplacingMergeTree(received_at)
-${candidate.partitioned ? "PARTITION BY toYYYYMM(timestamp)\n" : ""}ORDER BY (${candidate.orderBy.join(", ")})`
+${candidate.partitioned ? "PARTITION BY toYYYYMM(timestamp)\n" : ""}ORDER BY (${candidate.orderBy.join(", ")})${candidate.primaryKey ? `\nPRIMARY KEY (${candidate.primaryKey.join(", ")})` : ""}`
 }
 
 // Every unique event exactly once (no retries): the large-scale reference.

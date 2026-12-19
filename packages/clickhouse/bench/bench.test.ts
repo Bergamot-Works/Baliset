@@ -481,3 +481,66 @@ describe.skipIf(!adminUrl)("opt-in candidate and read mode", () => {
     expect(report.skippedStates).toEqual([])
   }, 120_000)
 })
+
+describe.skipIf(!adminUrl)("primary key prefix candidate", () => {
+  const database = `baliset_bench_test_pk_${randomUUID().replaceAll("-", "")}`
+  const tiny = resolveParams({
+    rows: 1500,
+    users: 150,
+    seed: 13,
+    days: 60,
+    projects: 2,
+    retryShare: 0.15,
+    linkDensity: 0.5,
+    batchSize: 700,
+  })
+  let client: ClickHouseClient
+
+  beforeAll(async () => {
+    const url = adminUrl ?? ""
+    client = createBenchClient(url)
+    await loadBench(
+      client,
+      tiny,
+      database,
+      undefined,
+      dictionaryCredentials(url),
+      1,
+      ["events_k3", "events_k3_pk"],
+    )
+  }, 120_000)
+  afterAll(async () => {
+    try {
+      await dropBenchDatabase(client, database)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it("matches the oracle in none and final_nmp, with a smaller primary index", async () => {
+    const report = await runBenchmark(client, tiny, {
+      database,
+      candidates: ["events_k3", "events_k3_pk"],
+      modes: ["none", "final_nmp"],
+      states: ["settled"],
+      warmRuns: 1,
+    })
+    expect(report.measurements.length).toBeGreaterThan(0)
+    for (const m of report.measurements) {
+      expect(m.check, `${m.candidate}/${m.state}/${m.mode}/${m.query}`).toBe(
+        "ok",
+      )
+    }
+    expect(new Set(report.measurements.map((m) => m.candidate))).toEqual(
+      new Set(["events_k3", "events_k3_pk"]),
+    )
+    const stats = report.tables["settled"] ?? []
+    const k3 = stats.find((s) => s.table === "events_k3")
+    const pk = stats.find((s) => s.table === "events_k3_pk")
+    expect(k3?.primaryKeyBytes).toBeGreaterThan(0)
+    expect(pk?.primaryKeyBytes).toBeGreaterThan(0)
+    expect(pk?.primaryKeyBytes).toBeLessThanOrEqual(k3?.primaryKeyBytes ?? 0)
+    expect(pk?.marks).toBe(k3?.marks)
+    expect(renderMarkdown(report)).toContain("primary index KiB")
+  }, 120_000)
+})

@@ -539,13 +539,13 @@ export function renderMarkdown(report: BenchReport): string {
     "",
     "## Tables",
     "",
-    "| state | table | rows | parts | partitions | max parts per partition | compressed MiB | uncompressed MiB |",
-    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| state | table | rows | parts | partitions | max parts per partition | compressed MiB | uncompressed MiB | primary index KiB | marks |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   ]
   for (const [state, stats] of Object.entries(report.tables)) {
     for (const s of stats) {
       lines.push(
-        `| ${state} | ${s.table} | ${s.rows} | ${s.parts} | ${s.partitions} | ${s.maxPartsPerPartition} | ${mb(s.compressedBytes)} | ${mb(s.uncompressedBytes)} |`,
+        `| ${state} | ${s.table} | ${s.rows} | ${s.parts} | ${s.partitions} | ${s.maxPartsPerPartition} | ${mb(s.compressedBytes)} | ${mb(s.uncompressedBytes)} | ${s.primaryKeyBytes === undefined ? "n/a" : (s.primaryKeyBytes / 1024).toFixed(1)} | ${s.marks ?? "n/a"} |`,
       )
     }
   }

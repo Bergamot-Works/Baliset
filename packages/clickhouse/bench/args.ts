@@ -74,7 +74,8 @@ Options: --rows --seed --database --url --out --modes --candidates --states
   --modes none,final,limit1by    opt-in: final_nmp (FINAL plus
     do_not_merge_across_partitions_select_final = 1)
   --candidates events_k1,events_k2,events_k3,events_k1_nopart
-    opt-in: events_k3_nopart (K3 without partitioning)
+    opt-in: events_k3_nopart (K3 without partitioning), events_k3_pk (K3 with
+    a shorter PRIMARY KEY)
 generate-and-load and all create exactly the named candidate tables (plus
 events_truth, which is always built and may be named); run measures the named
 ones, which must already exist in the database.

@@ -63,6 +63,16 @@ describe("cli arguments", () => {
     expect(USAGE).toContain("final_nmp")
   })
 
+  it("opts in to events_k3_pk only when named", () => {
+    const cfg = parseCli(
+      ["--candidates", "events_k3,events_k3_pk,events_truth"],
+      {},
+    )
+    expect(cfg.candidates).toEqual(["events_k3", "events_k3_pk"])
+    expect(parseCli([], {}).candidates).not.toContain("events_k3_pk")
+    expect(USAGE).toContain("events_k3_pk")
+  })
+
   it("parses flags and subsets", () => {
     const cfg = parseCli(
       [
