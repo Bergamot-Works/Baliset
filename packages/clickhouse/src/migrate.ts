@@ -168,6 +168,15 @@ async function assertHoldsLock(
   }
 }
 
+function formatDuration(ms: number): string {
+  if (ms % 60_000 === 0) {
+    const minutes = ms / 60_000
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`
+  }
+  const seconds = Math.ceil(ms / 1000)
+  return `${seconds} ${seconds === 1 ? "second" : "seconds"}`
+}
+
 async function acquireLock(
   client: ClickHouseClient,
   ttlMs: number,
@@ -185,7 +194,9 @@ async function acquireLock(
     throw error
   }
   await deleteLockRow(client, holder)
-  throw new Error(`${LOCK_HELD}; nothing was applied. Try again shortly`)
+  throw new Error(
+    `${LOCK_HELD}; nothing was applied. Wait for the other run to finish and try again. A run that was interrupted leaves its lock in place for up to ${formatDuration(ttlMs)}, then the lock expires by itself`,
+  )
 }
 
 export async function migrateToLatest(

@@ -280,6 +280,12 @@ describe.skipIf(!adminUrl)("migration runner", () => {
         await expect(migrateToLatest(t.client)).rejects.toThrow(
           /another migration run holds the lock/,
         )
+        await expect(migrateToLatest(t.client)).rejects.toThrow(
+          /wait for the other run to finish.*up to 10 minutes.*expires by itself/is,
+        )
+        await expect(
+          migrateToLatest(t.client, { lockTtlMs: 90_000 }),
+        ).rejects.toThrow(/up to 90 seconds/)
         expect(await count(t.client, "schema_migrations")).toBe(0)
         const left = await queryRows<{ holder: string }>(
           t.client,

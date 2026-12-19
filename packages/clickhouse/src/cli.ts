@@ -12,7 +12,7 @@ async function main(): Promise<void> {
   const [command, ...flags] = process.argv.slice(2)
   if (!isCommand(command)) {
     throw new Error(
-      `Usage: migrate <${commands.join("|")}> [--allow-non-local]`,
+      `Usage: migrate <${commands.join("|")}> [--allow-non-local]\n  --allow-non-local  (reset only) skip the database name and host checks; production and the system databases (default, system, information_schema) are always refused`,
     )
   }
   const allowNonLocal = flags.includes("--allow-non-local")

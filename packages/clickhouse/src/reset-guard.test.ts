@@ -64,4 +64,50 @@ describe("assertResetAllowed", () => {
       }),
     ).not.toThrow()
   })
+
+  it("refuses system databases, with and without allowNonLocal", () => {
+    for (const db of [
+      "default",
+      "system",
+      "information_schema",
+      "INFORMATION_SCHEMA",
+      "Default",
+      "SYSTEM",
+    ]) {
+      for (const allowNonLocal of [false, true]) {
+        expect(() =>
+          assertResetAllowed({ url: local(db), env: {}, allowNonLocal }),
+        ).toThrow(/system database/)
+      }
+    }
+    expect(() =>
+      assertResetAllowed({
+        url: "http://u:p@127.0.0.1:8123",
+        env: {},
+        allowNonLocal: true,
+      }),
+    ).toThrow(/"default".*system database/)
+  })
+
+  it("still allows baliset and custom names with allowNonLocal", () => {
+    for (const db of ["baliset", "analytics_prod"]) {
+      expect(() =>
+        assertResetAllowed({
+          url: `http://u:p@ch.example.com:8123/${db}`,
+          env: {},
+          allowNonLocal: true,
+        }),
+      ).not.toThrow()
+    }
+  })
+
+  it("refuses production before the system database check", () => {
+    expect(() =>
+      assertResetAllowed({
+        url: local("default"),
+        env: { NODE_ENV: "production" },
+        allowNonLocal: true,
+      }),
+    ).toThrow(/NODE_ENV=production/)
+  })
 })

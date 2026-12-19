@@ -16,9 +16,10 @@ export const migrationsDir = fileURLToPath(new URL("../sql", import.meta.url))
 // Reads every migration file in dir, sorted by name. The checksum is the sha256
 // of the file bytes, so any edit to an applied file is detectable.
 export function readMigrationFiles(dir: string): MigrationFile[] {
-  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-  )
+  // Hidden entries (.DS_Store and the like) are not migrations and are skipped.
+  const entries = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith("."))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const seenPrefix = new Map<string, string>()
   return entries.map((entry) => {
     const { name } = entry

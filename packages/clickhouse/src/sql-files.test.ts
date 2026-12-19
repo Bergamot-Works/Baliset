@@ -39,6 +39,22 @@ describe("readMigrationFiles", () => {
     )
   })
 
+  it("skips hidden files such as .DS_Store", () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, ".DS_Store"), "x")
+    writeFileSync(join(dir, "0001_a.sql"), "SELECT 1")
+    expect(readMigrationFiles(dir).map((f) => f.name)).toEqual(["0001_a.sql"])
+  })
+
+  it("still throws for a visible stray file and names it", () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, ".DS_Store"), "x")
+    writeFileSync(join(dir, "notes.txt"), "x")
+    expect(() => readMigrationFiles(dir)).toThrow(
+      `Invalid migration file name "notes.txt" in ${dir}: expected NNNN_snake_case.sql`,
+    )
+  })
+
   it("names the offending file for a non-sql extension", () => {
     const dir = tempDir()
     writeFileSync(join(dir, "0001_a.txt"), "x")
