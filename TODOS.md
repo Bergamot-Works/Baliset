@@ -1,19 +1,5 @@
 # TODOS
 
-## Identity
-
-### Amend ADR-0003 for identity edge cases
-
-**What:** Amend ADR-0003 so link resolution has a deterministic tie-breaker on `(timestamp, event_id)`, a defined handling of late links with an earlier timestamp, and conflict counts computed at read time from deduplicated events.
-
-**Why:** The ClickHouse tables work (#17) builds the identity materialised view exactly as ADR-0003 specifies and only tests and records three gaps: resent events can double-count conflicts, a late earlier link can change which link was first, and equal timestamps have no tie-breaker.
-
-**Context:** The tests added in #17 show the actual behaviour; start from the identity section of ADR-0008, which records the table design and benchmark results. ADR-0008 also records two related points the amendment should carry into ADR-0003: the self-link rule (an event whose `anonymous_id` equals its `distinct_id`, as SDKs send for anonymous events, creates no link, otherwise that self-link would win first and stop the later login from resolving pre-login events), and that the view counts every insert, so a backfill or repartition that re-inserts events double counts link events. The amendment may change the shape of the identity view.
-
-**Effort:** M
-**Priority:** P2
-**Depends on:** The ClickHouse tables and migration tooling story (#17) merged, with its identity tests and results.
-
 ## Benchmark
 
 ### Run the ClickHouse benchmark at 1B rows

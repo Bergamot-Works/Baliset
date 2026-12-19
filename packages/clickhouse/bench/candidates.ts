@@ -150,17 +150,19 @@ ENGINE = MergeTree
 ORDER BY tuple()`
 }
 
-// Same columns and engine as sql/0002_identity_links.sql. The benchmark loads
-// it directly from the generator's link data instead of through the
-// materialised view, so link_events is not inflated by duplicate retries.
+// Same text as sql/0002_identity_links.sql (the test in queries.test.ts
+// compares them). The benchmark loads it directly from the generator's link
+// data instead of through the materialised view.
 export function identityLinksDdl(database: string): string {
-  return `CREATE TABLE ${q(database)}.identity_links_bench
+  return `-- One row per (project, anonymous_id, distinct_id) link with its earliest event
+-- time. No event counter: resent events and re-inserted events only repeat a
+-- min() that is already stored, so they cannot change anything.
+CREATE TABLE ${q(database)}.identity_links_bench
 (
     project_id UUID,
     anonymous_id String,
     distinct_id String,
-    first_linked_at SimpleAggregateFunction(min, DateTime64(3, 'UTC')),
-    link_events SimpleAggregateFunction(sum, UInt64)
+    first_linked_at SimpleAggregateFunction(min, DateTime64(3, 'UTC'))
 )
 ENGINE = AggregatingMergeTree
 ORDER BY (project_id, anonymous_id, distinct_id)`
@@ -179,32 +181,34 @@ ENGINE = MergeTree
 ORDER BY (project_id, anonymous_id, distinct_id)`
 }
 
-// Equivalent to sql/0005_identity_mapping_view.sql over the bench tables.
+// Same text as sql/0005_identity_mapping_view.sql over the bench tables.
 export function identityMappingViewDdl(database: string): string {
   const db = q(database)
-  return `CREATE VIEW ${db}.identity_mapping_bench AS
+  return `-- First link wins by event timestamp; equal timestamps go to the smaller
+-- distinct_id. A late link with an earlier timestamp takes over, and the result
+-- does not depend on insert order or merges. Overridden links are left out
+-- first, so suppressing the winner promotes the next link. conflicting_ids is
+-- the number of other distinct_ids linked to the same anonymous_id.
+CREATE VIEW ${db}.identity_mapping_bench AS
 SELECT
     project_id,
     anonymous_id,
-    winner.1 AS distinct_id,
-    ids - 1 AS conflicting_ids,
-    total_events - winner.2 AS conflicting_events
+    winner AS distinct_id,
+    ids - 1 AS conflicting_ids
 FROM
 (
     SELECT
         project_id,
         anonymous_id,
-        argMin((distinct_id, link_events), first_linked_at) AS winner,
-        count() AS ids,
-        sum(link_events) AS total_events
+        argMin(distinct_id, (first_linked_at, distinct_id)) AS winner,
+        count() AS ids
     FROM
     (
         SELECT
             project_id,
             anonymous_id,
             distinct_id,
-            min(first_linked_at) AS first_linked_at,
-            sum(link_events) AS link_events
+            min(first_linked_at) AS first_linked_at
         FROM ${db}.identity_links_bench
         WHERE (project_id, anonymous_id, distinct_id) NOT IN (
             SELECT project_id, anonymous_id, distinct_id FROM ${db}.identity_overrides_bench

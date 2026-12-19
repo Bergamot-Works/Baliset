@@ -65,7 +65,6 @@ describe("oracle on a hand-built fixture", () => {
         anonymous_id: "a2",
         distinct_id: "u6",
         first_linked_at: "2026-12-02 10:05:00.000",
-        link_events: 1,
       } satisfies LinkRow,
     ],
   }
@@ -102,6 +101,28 @@ describe("oracle on a hand-built fixture", () => {
       { cohort: "2026-12-01", retained: [2, 1, 0, 1] },
       { cohort: "2026-12-02", retained: [1, 1, 0, 0] },
     ])
+  })
+
+  it("resolves equal link timestamps to the smaller distinct_id", () => {
+    const at = "2026-12-05 10:00:00.000"
+    const tied = (distinct_id: string): LinkRow => ({
+      project_id: P,
+      anonymous_id: "a3",
+      distinct_id,
+      first_linked_at: at,
+    })
+    const events = [
+      ev(1, "a3", "a", "2026-12-05 09:00:00.000", { anonymous_id: "a3" }),
+      ev(2, "u7", "b", "2026-12-05 10:10:00.000"),
+    ]
+    for (const links of [
+      [tied("u8"), tied("u7")],
+      [tied("u7"), tied("u8")],
+    ]) {
+      expect(
+        oracleResult({ events, links }, { ...base, identity: true }),
+      ).toEqual([1, 1, 0])
+    }
   })
 
   it("counts events by name", () => {

@@ -47,18 +47,12 @@ ORDER BY (project_id, environment, event_name, toDate(timestamp), distinct_id, e
 
 This extends ADR-0003.
 
-- `identity_links_mv` (`sql/0003`) feeds `identity_links` (`sql/0002`), an `AggregatingMergeTree` keyed by `(project_id, anonymous_id, distinct_id)` that keeps `min` of the first link timestamp (`first_linked_at`) and the `sum` of link events.
-- `identity_mapping` (`sql/0005`) is a view. It resolves first link wins with `argMin` on `first_linked_at` per `(project_id, anonymous_id)` and reports `conflicting_ids` and `conflicting_events`. It leaves out links listed in `identity_overrides` (`sql/0004`). Suppressing the winning link promotes the next link; nothing is deleted.
+- `identity_links_mv` (`sql/0003`) feeds `identity_links` (`sql/0002`), an `AggregatingMergeTree` keyed by `(project_id, anonymous_id, distinct_id)` that keeps only `min` of the first link timestamp (`first_linked_at`). It stores no event counter, so resent events and a backfill or repartition that re-inserts events cannot change it.
+- `identity_mapping` (`sql/0005`) is a view. It resolves first link wins per `(project_id, anonymous_id)` with `argMin(distinct_id, (first_linked_at, distinct_id))`, so equal timestamps go to the smaller `distinct_id`, and reports `conflicting_ids`, the number of other `distinct_id`s linked to the same `anonymous_id`. It leaves out links listed in `identity_overrides` (`sql/0004`). Suppressing the winning link promotes the next link; nothing is deleted.
 - **Self-links create no link.** A link requires `anonymous_id` and `distinct_id` both non-empty and different. SDKs send `distinct_id = anonymous_id` for anonymous events. Without this rule that self-link would be the earliest link, would win, and the later login link would never resolve the pre-login events.
 - **Resolution needs `join_use_nulls = 1`.** Resolution queries must set `join_use_nulls = 1`, or test for the empty string explicitly. With the default `join_use_nulls = 0`, `LEFT JOIN` and `ANY LEFT JOIN` return an empty string for unmatched rows, so `coalesce(m.distinct_id, e.distinct_id)` silently resolves every unlinked user to the empty string.
-- **Join form.** At 10M and 100M rows, a plain `LEFT JOIN`, an `ANY LEFT JOIN` and a `complex_key_hashed` dictionary lookup gave the same answers as the reference. Plain and `ANY` joins were indistinguishable in time and memory. At 10M the dictionary was faster by 14 to 25 ms; at 100M on settled K3 the dictionary queries took 208 and 224 ms against 416 to 560 ms for the joins, with 65 to 100 MB of peak query memory against about 230 MB. The dictionary itself held 234.9 MB of server memory for 1,156,068 links (results below). No form is fixed yet; a dictionary needs a refresh policy, because the mapping changes with every new link.
-- **Known gaps.** These are tested and recorded, not fixed:
-  - Duplicate retries of a link event that is not the winner inflate `conflicting_events`. The view counts every insert, even after the events table has deduplicated.
-  - A late event with an earlier timestamp can flip the winner.
-  - Equal `first_linked_at` values have no tie-breaker.
-  - For the same reason as the first gap, a backfill or repartition that re-inserts events double counts link events.
-
-  These gaps are to be fixed by an amendment of ADR-0003.
+- **Join form.** At 10M and 100M rows, a plain `LEFT JOIN`, an `ANY LEFT JOIN` and a `complex_key_hashed` dictionary lookup gave the same answers as the reference. Plain and `ANY` joins were indistinguishable in time and memory. At 10M the dictionary was faster by 14 to 25 ms; at 100M on settled K3 the dictionary queries took 208 and 224 ms against 416 to 560 ms for the joins, with 65 to 100 MB of peak query memory against about 230 MB. The dictionary itself held 234.9 MB of server memory for 1,156,068 links (results below). No form is fixed yet; a dictionary needs a refresh policy, because the mapping changes with every new link. These timings were measured on the previous shape of the view (see Benchmark method and caveats).
+- **Edge-case rules.** The tie-breaker, late links and conflict reporting are decided in the amended ADR-0003 (Identity section) and tested: equal timestamps go to the smaller `distinct_id`; a late link with an earlier timestamp takes over, and the mapping is the same for every insert order, before and after merges; duplicate retries of a link event change neither the winner nor `conflicting_ids`. An earlier shape of the view also reported an event count per conflict, which every insert inflated; it was removed together with the counter in `identity_links`.
 
 ### Migrations
 
@@ -263,6 +257,7 @@ The 10M pattern holds: plain `FINAL` on the partitioned tables read 1.7 to 2.1 G
   - "Settled": `OPTIMIZE FINAL`, then waiting until no merges ran. The harness retries `OPTIMIZE FINAL` when it cannot run or hits a memory limit, and checks that each table ends with one part per partition and the expected row count. At 100M it needed those retries: one attempt hit the server memory limit, one was refused because background merges already used more memory than allowed, and one timed out waiting for running merges.
   - "Unmerged": never merged, with every 500,000-row insert batch spanning all partitions, which gave 21 parts per partition at 10M and 205 at 100M. This is a worst case for duplicates and part counts, not a model of real ingest.
 - **Queries.** Three read modes, and three identity forms on the identity funnels.
+- **Identity view shape.** The identity timings at 10M and 100M were measured on the previous shape of `identity_links` and `identity_mapping`, which also carried an event counter (summed per link and again per `anonymous_id`) and had no tie-breaker on equal timestamps. They were not re-measured with the current shape in `sql/0002` and `sql/0005`.
 - **Reference answers.** They are computed on the reference table, and the three identity forms had to agree there before any timing ran. Every measured result was compared with them; a mismatch fails the run, except over-counts on unmerged data without a dedupe mode, which are recorded. At 10M all 312 measurements passed: 304 equalled the reference and 8 were labelled overcounts. At 100M, 384 of 416 equalled the reference, 8 were labelled overcounts and 24 failed on memory limits; the partition comparison passed all 78.
 - **Timing.** Each query had one cold run, after dropping the mark, uncompressed and query condition caches, then 3 warm runs; the median of the warm runs is reported. Bytes read and memory come from the query log. The execution order is a seeded random shuffle.
 - **Hardware.** ClickHouse 25.8.33.6 in Docker on a laptop host, with 2 logical cores and 7.8 GiB of memory visible to the server, sharing the host with other containers. The OS page cache is not dropped on cold runs. Timings on this host are noisy: at 100M the three warm runs of one query on one table ranged from 598 to 18,095 ms. Each query ran with a limit of 5,000,000,000 bytes of memory (set by the harness) under the server's own limit of 7.05 GiB.
@@ -320,7 +315,6 @@ These rules come from the `clickhouse-best-practices` skill (ADR-0007).
 - Open follow-ups:
   - Run the benchmark at 1B rows (optional).
   - Re-run the key and partition timings on quieter, larger hardware, to see whether the read-volume advantage of the key turns into time.
-  - Amend ADR-0003 for the identity gaps above.
   - Benchmark a `PRIMARY KEY` that is a prefix of the sort key. The primary index now holds the whole key, including a UUID.
   - Decide JSON, a map or hot columns for `properties`.
   - Retention defaults and erasure latency remain open, as in ADR-0003.

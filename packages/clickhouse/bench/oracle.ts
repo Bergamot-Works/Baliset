@@ -45,13 +45,20 @@ function dayText(day: number): string {
   return new Date(day * 86_400_000).toISOString().slice(0, 10)
 }
 
-// First link wins (earliest first_linked_at) per (project, anonymous_id).
+// First link wins (earliest first_linked_at, ties to the smaller distinct_id)
+// per (project, anonymous_id), as in sql/0005_identity_mapping_view.sql.
 function resolver(links: LinkRow[]): (e: EventRow) => string {
   const winners = new Map<string, LinkRow>()
   for (const l of links) {
     const key = `${l.project_id}|${l.anonymous_id}`
     const cur = winners.get(key)
-    if (!cur || l.first_linked_at < cur.first_linked_at) winners.set(key, l)
+    if (
+      !cur ||
+      l.first_linked_at < cur.first_linked_at ||
+      (l.first_linked_at === cur.first_linked_at &&
+        l.distinct_id < cur.distinct_id)
+    )
+      winners.set(key, l)
   }
   return (e) =>
     winners.get(`${e.project_id}|${e.distinct_id}`)?.distinct_id ??

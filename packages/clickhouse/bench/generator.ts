@@ -72,7 +72,6 @@ export interface LinkRow {
   anonymous_id: string
   distinct_id: string
   first_linked_at: string
-  link_events: number
 }
 
 export type Batch =
@@ -428,7 +427,6 @@ export function generateUser(model: Model, userIndex: number): UserOutput {
         anonymous_id: anonymousId,
         distinct_id: distinctId,
         first_linked_at: formatTimestamp(ts),
-        link_events: 1,
       }
     }
     const known = loginAt < 0 || i >= loginAt
