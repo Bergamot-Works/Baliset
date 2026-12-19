@@ -32,6 +32,7 @@ Two shapes, both in `packages/schema` as Zod schemas with exported JSON Schema.
 | Field          | Type                       | Notes                                                                                            |
 | -------------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
 | `project_id`   | UUID                       | From the API key                                                                                 |
+| `environment`  | string, 1–200 characters   | From the API key (ADR-0003)                                                                      |
 | `received_at`  | RFC 3339 UTC string        | Server clock                                                                                     |
 | `plan_version` | positive integer or `null` | Plan version the event was validated against; `null` when the event name is unplanned (ADR-0002) |
 
@@ -47,9 +48,9 @@ Limits (enforced by ingest): `properties`, `user_properties` and `groups` at mos
 
 ## Consequences
 
-- Retries from mobile offline queues are safe: same `event_id`, same row.
+- Retries from mobile offline queues are safe: same `event_id`, same row. ADR-0008 makes this precise: a retry collapses at merge time when it resends the same `event_id`, `event_name`, `distinct_id` and timestamp date.
 - Adding a context field is backwards compatible; changing a required field is a breaking change needing a new ADR.
-- Event storage keys dedupe on `(project_id, event_id)`.
+- Event storage keys dedupe on `(project_id, event_id)`. Amended by ADR-0008: the events table dedupes on its full sort key, which ends in `event_id`.
 
 ## Resolved questions
 

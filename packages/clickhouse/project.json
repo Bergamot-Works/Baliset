@@ -1,0 +1,8 @@
+{
+  "targets": {
+    "lint": {},
+    "format": {},
+    "typecheck": {},
+    "test": { "cache": false }
+  }
+}

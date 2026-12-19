@@ -12,3 +12,6 @@ coverage
 .agents/skills/zod/v3/
 .agents/skills/zod/.github/
 .agents/skills/zod/evals/
+
+# ClickHouse benchmark output (raw JSON and Markdown summaries)
+packages/clickhouse/bench/out/

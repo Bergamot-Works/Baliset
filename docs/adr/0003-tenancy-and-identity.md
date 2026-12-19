@@ -1,6 +1,6 @@
 # 0003. Tenancy and identity model
 
-Status: accepted; the Tenancy section is superseded by 0006 · Date: 2026-12-12
+Status: accepted; the Tenancy section is superseded by 0006; Amended by 0008 (Identity section) · Date: 2026-12-12
 
 ## Context
 
@@ -26,8 +26,10 @@ The envelope change is additive: `StoredEvent` gains `environment` (a non-empty 
 
 Events are immutable and identity is resolved at query time.
 
-- **Linking.** An event that carries both `anonymous_id` and `distinct_id` links the two. A ClickHouse materialised view derives the mapping `(project_id, anonymous_id) -> distinct_id` from events. There is no separate identify call and ingest stays stateless. An event with only one of the two ids creates no link.
-- **First link wins.** An `anonymous_id` stays attached to the first `distinct_id` it was linked to, by event timestamp. A later link to a different `distinct_id` is ignored for resolution and counted, so a shared device cannot chain two people into one.
+- **Linking.** An event that carries both `anonymous_id` and `distinct_id` links the two. A ClickHouse materialised view derives the mapping `(project_id, anonymous_id) -> distinct_id` from events. There is no separate identify call and ingest stays stateless. An event with only one of the two ids creates no link. A link needs both ids present and different: an event whose `anonymous_id` equals its `distinct_id` (a self-link) creates no link.
+- **First link wins.** An `anonymous_id` stays attached to the first `distinct_id` it was linked to, by event timestamp. Equal timestamps go to the smaller `distinct_id`. A later link to a different `distinct_id` is ignored for resolution and counted, so a shared device cannot chain two people into one.
+- **Late links.** A link that arrives late with an earlier timestamp takes over as the first link. The result does not depend on arrival order, so a replay or backfill gives the same answer, and a report that already resolved that `anonymous_id` can change after a late upload.
+- **Conflicts.** Conflicts are reported as the number of other `distinct_id`s linked to the same `anonymous_id` only. The link table stores no event counters, so resent events and re-inserted events cannot affect it.
 - **Resolution.** A resolved user is `coalesce(mapping[anonymous_id], distinct_id)`. Reports that count users join through the mapping; events are never rewritten, so a link made today also resolves older anonymous events.
 - **Unmerge.** An operator can unmerge a link. This writes a timestamped row to an override table that suppresses the mapping; it neither deletes the mapping nor rewrites events. Unmerge is available only through the authenticated management API.
 - **SDK contract.** On logout or reset the SDK rotates `anonymous_id`. Without this, the next person on a shared device would keep the first user's link.
@@ -38,7 +40,7 @@ Account-level analytics use the existing `groups` field: a group type and a grou
 
 ### Threat note
 
-The API write key is public, and links are asserted by the client. A client can send events that link its own `anonymous_id` to someone else's `distinct_id` and pollute that profile. First-link-wins limits this to anonymous ids the attacker controls. A server-side (secret-key) identify path that is trusted over client links is a deferred option.
+The API write key is public, and links are asserted by the client. A client can send events that link its own `anonymous_id` to someone else's `distinct_id` and pollute that profile. First-link-wins limits this to anonymous ids the attacker controls. Because event time decides, a client can also backdate a link to become the first link; this too is limited to anonymous ids the attacker controls. A server-side (secret-key) identify path that is trusted over client links is a deferred option.
 
 ### Erasure
 
@@ -56,7 +58,7 @@ Erasing a user deletes their events and their mapping rows, including the rows o
 
 ## Consequences
 
-- Every user-level query joins through the mapping. The cost is unmeasured and is part of the event table benchmark; so is whether `environment` belongs in the events sort key.
+- Every user-level query joins through the mapping. The cost is unmeasured and is part of the event table benchmark; so is whether `environment` belongs in the events sort key. Both are measured in ADR-0008, which keeps `environment` in the key.
 - API keys carry a project and an environment. Ingest resolves both from the key.
 - ~~The system-data schema has no organizations table.~~ Superseded by ADR-0006: projects belong to an organization.
 - ADR-0001 gains an additive `StoredEvent.environment`; `packages/schema` must follow.
