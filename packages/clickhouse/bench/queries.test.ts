@@ -37,7 +37,12 @@ import {
   READ_MODES,
   type ReadMode,
 } from "./queries"
-import { classifyOvercount, seededShuffle, unmergedMismatches } from "./runner"
+import {
+  classifyOvercount,
+  renderTableSizes,
+  seededShuffle,
+  unmergedMismatches,
+} from "./runner"
 
 const specs = benchSpecs(benchTargets(resolveParams({ rows: 100 })))
 const k1 = CANDIDATES[0]
@@ -244,6 +249,7 @@ describe("candidates", () => {
         partitions: "1",
         max_parts: "2",
         pk_bytes: "1234",
+        pk_disk_bytes: "321",
         marks: "7",
       },
       {
@@ -256,8 +262,14 @@ describe("candidates", () => {
         max_parts: "1",
       },
     ])
-    expect(a).toMatchObject({ primaryKeyBytes: 1234, marks: 7, rows: 10 })
+    expect(a).toMatchObject({
+      primaryKeyBytes: 1234,
+      primaryKeyDiskBytes: 321,
+      marks: 7,
+      rows: 10,
+    })
     expect(b?.primaryKeyBytes).toBeUndefined()
+    expect(b?.primaryKeyDiskBytes).toBeUndefined()
     expect(b?.marks).toBeUndefined()
   })
 
@@ -454,5 +466,30 @@ describe("classifyOvercount", () => {
         [{ cohort: "2026-01-01", retained: [2, 1] }],
       ),
     ).toBeNull()
+  })
+})
+
+describe("renderTableSizes", () => {
+  const base = {
+    table: "t",
+    rows: 1,
+    parts: 1,
+    compressedBytes: 1,
+    uncompressedBytes: 1,
+    partitions: 1,
+    maxPartsPerPartition: 1,
+  }
+
+  it("shows in-memory and on-disk primary index columns, n/a for old files", () => {
+    const md = renderTableSizes({
+      settled: [
+        { ...base, primaryKeyBytes: 2048, primaryKeyDiskBytes: 1024, marks: 5 },
+        { ...base, table: "old" },
+      ],
+    }).join("\n")
+    expect(md).toContain("primary index in memory KiB")
+    expect(md).toContain("primary index on disk KiB")
+    expect(md).toMatch(/\| 2\.0 \| 1\.0 \| 5 \|/)
+    expect(md).toMatch(/\| old \|.*\| n\/a \| n\/a \| n\/a \|/)
   })
 })

@@ -14,18 +14,6 @@
 **Priority:** P3
 **Depends on:** Nothing; the 100M run is recorded in ADR-0008.
 
-### Benchmark a PRIMARY KEY prefix of the events sort key
-
-**What:** Benchmark the events table with a `PRIMARY KEY` that is a prefix of its sort key (for example without `distinct_id` and `event_id`), against the current table where the primary index holds the whole sort key.
-
-**Why:** The primary index now includes the `event_id` UUID at the end of the key, which adds index memory; whether a shorter primary key prunes as well is unmeasured. The #17 benchmark did not measure a shorter primary key.
-
-**Context:** The sort key and its reasons are in ADR-0008. A `PRIMARY KEY` change needs a table rebuild once data exists, so measure before release if possible. The benchmark candidates are in `packages/clickhouse/bench/candidates.ts`.
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** Nothing; the 100M run in ADR-0008 gives the baseline at the same scale.
-
 ### Re-run key and partition timings on quieter, larger hardware
 
 **What:** Re-run the sort-key candidates (K1, K2, K3) and the partition comparison (K3 with plain `FINAL`, with `do_not_merge_across_partitions_select_final = 1`, and unpartitioned) at 100M rows on a dedicated server with more cores and memory, with more warm runs.

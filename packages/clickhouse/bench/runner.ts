@@ -493,6 +493,27 @@ function mb(bytes: number | null): string {
   return bytes === null ? "" : (bytes / 1024 / 1024).toFixed(1)
 }
 
+// The in-memory figure did not differ between primary keys in ClickHouse 25.8
+// (see ADR-0008), so the on-disk size is shown next to it.
+export function renderTableSizes(
+  tables: Record<string, TableStat[]>,
+): string[] {
+  const kib = (n: number | undefined) =>
+    n === undefined ? "n/a" : (n / 1024).toFixed(1)
+  const lines = [
+    "| state | table | rows | parts | partitions | max parts per partition | compressed MiB | uncompressed MiB | primary index in memory KiB | primary index on disk KiB | marks |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+  ]
+  for (const [state, stats] of Object.entries(tables)) {
+    for (const s of stats) {
+      lines.push(
+        `| ${state} | ${s.table} | ${s.rows} | ${s.parts} | ${s.partitions} | ${s.maxPartsPerPartition} | ${mb(s.compressedBytes)} | ${mb(s.uncompressedBytes)} | ${kib(s.primaryKeyBytes)} | ${kib(s.primaryKeyDiskBytes)} | ${s.marks ?? "n/a"} |`,
+      )
+    }
+  }
+  return lines
+}
+
 export function renderMarkdown(report: BenchReport): string {
   const env = report.environment
   if (!env) {
@@ -539,16 +560,8 @@ export function renderMarkdown(report: BenchReport): string {
     "",
     "## Tables",
     "",
-    "| state | table | rows | parts | partitions | max parts per partition | compressed MiB | uncompressed MiB | primary index KiB | marks |",
-    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ...renderTableSizes(report.tables),
   ]
-  for (const [state, stats] of Object.entries(report.tables)) {
-    for (const s of stats) {
-      lines.push(
-        `| ${state} | ${s.table} | ${s.rows} | ${s.parts} | ${s.partitions} | ${s.maxPartsPerPartition} | ${mb(s.compressedBytes)} | ${mb(s.uncompressedBytes)} | ${s.primaryKeyBytes === undefined ? "n/a" : (s.primaryKeyBytes / 1024).toFixed(1)} | ${s.marks ?? "n/a"} |`,
-      )
-    }
-  }
   lines.push(
     "",
     "## Timings",

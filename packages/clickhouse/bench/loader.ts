@@ -87,8 +87,14 @@ export interface TableStat {
   uncompressedBytes: number
   partitions: number
   maxPartsPerPartition: number
-  /** Primary index memory, active parts. Absent in older result files. */
+  /**
+   * Primary index memory (primary_key_bytes_in_memory), active parts. Absent
+   * in older result files. Some ClickHouse versions report the same value for
+   * different primary keys, so compare primaryKeyDiskBytes as well.
+   */
   primaryKeyBytes?: number
+  /** Primary index size on disk (primary_key_size), active parts. Absent in older result files. */
+  primaryKeyDiskBytes?: number
   /** Marks, active parts. Absent in older result files. */
   marks?: number
 }
@@ -101,11 +107,12 @@ export async function tableStats(
   const result = await client.query({
     query: `SELECT table, sum(p_rows) AS rows, sum(p_parts) AS parts, sum(p_compressed) AS compressed,
         sum(p_uncompressed) AS uncompressed, count() AS partitions, max(p_parts) AS max_parts,
-        sum(p_pk_bytes) AS pk_bytes, sum(p_marks) AS marks
+        sum(p_pk_bytes) AS pk_bytes, sum(p_pk_disk) AS pk_disk_bytes, sum(p_marks) AS marks
       FROM (
         SELECT table, partition, sum(rows) AS p_rows, count() AS p_parts,
           sum(data_compressed_bytes) AS p_compressed, sum(data_uncompressed_bytes) AS p_uncompressed,
-          sum(primary_key_bytes_in_memory) AS p_pk_bytes, sum(marks) AS p_marks
+          sum(primary_key_bytes_in_memory) AS p_pk_bytes, sum(primary_key_size) AS p_pk_disk,
+          sum(marks) AS p_marks
         FROM system.parts
         WHERE database = {database:String} AND active
         GROUP BY table, partition
@@ -124,6 +131,7 @@ export async function tableStats(
       partitions: string
       max_parts: string
       pk_bytes?: string
+      pk_disk_bytes?: string
       marks?: string
     }>(),
   )
@@ -139,6 +147,7 @@ export function parseTableStatRows(
     partitions: string
     max_parts: string
     pk_bytes?: string
+    pk_disk_bytes?: string
     marks?: string
   }[],
 ): TableStat[] {
@@ -153,6 +162,9 @@ export function parseTableStatRows(
     ...(r.pk_bytes === undefined
       ? {}
       : { primaryKeyBytes: Number(r.pk_bytes) }),
+    ...(r.pk_disk_bytes === undefined
+      ? {}
+      : { primaryKeyDiskBytes: Number(r.pk_disk_bytes) }),
     ...(r.marks === undefined ? {} : { marks: Number(r.marks) }),
   }))
 }

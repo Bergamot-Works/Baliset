@@ -21,7 +21,7 @@ ORDER BY (project_id, environment, event_name, toDate(timestamp), distinct_id, e
 ```
 
 - **Sort key.** `event_name` comes before the date. This is the key called K3 in the benchmark below. The key was chosen on bytes read, which both runs support; a gain in time is not confirmed. Funnel queries filter on a few event names. With this key the single-environment 3-step funnel read 5.6 MB at 10M rows against 50.8 MB with the date-first key (K1), and 39.8 MB against 102.0 MB at 100M rows. The advantage shrank with scale: funnels read 6.9 to 10.1 times less than with K1 at 10M, and 2.6 to 3.7 times less at 100M. At neither scale did elapsed times separate the keys reliably. Retention reads the same with both keys. `environment` stays in the key so that the per-environment filter of ADR-0003 is index-assisted; without it (K2) a per-environment retention query read about 25% more at both scales (130.3 MB instead of 104.5 MB at 10M, 1,330.8 MB instead of 1,064.6 MB at 100M). The price is size: settled, K3 stores 12% more than K1 at 10M (539.6 MB against 482.8 MB compressed) and 5% more at 100M (5.52 GB against 5.24 GB).
-- **No separate `PRIMARY KEY`.** The primary index is the whole sort key, including the `event_id` UUID at the end.
+- **No separate `PRIMARY KEY`.** The primary index is the whole sort key, including the `event_id` UUID at the end. A shorter primary key measured no better (see the primary key comparison below).
 - **Monthly partitions** stay, for retention by dropping whole partitions, not for speed. Queries that read without a dedupe mode showed no partition cost. Plain `FINAL` did cost more on the partitioned tables: at 100M rows a settled trend query took 1.2 to 1.8 s with `FINAL` on the partitioned candidates, against 0.12 s on the unpartitioned one. The setting `do_not_merge_across_partitions_select_final = 1` removes that cost (see the results), so it is part of this decision:
   - **Rule.** Every read that deduplicates with `FINAL` sets `do_not_merge_across_partitions_select_final = 1`. This applies to the report-spec layer and to reads made at ingest time.
   - **Why it is safe.** Rows collapse only when their full sort key is identical. The key contains `toDate(timestamp)`, and the partition is `toYYYYMM(timestamp)`, so duplicates always fall in the same partition, and merging only within partitions returns the same answer.
@@ -183,6 +183,18 @@ A separate 10M run (same generator, seed and parameters) loaded K3 with monthly 
 - Merge time and merge memory were not compared between the partitioned and unpartitioned tables. The run measured only the wait for merges before the settled state (8 ms) and the insert-time memory peak (511 MB partitioned, 458 MB unpartitioned, both loaded unmerged, with 63 parts in 3 partitions against 21 parts in one).
 - Reproduce with `mise run bench:clickhouse:partitions`.
 
+### Primary key comparison on K3 (10M rows)
+
+Question: does a shorter `PRIMARY KEY`, a prefix of the sort key, work as well as the whole sort key? A 10M run (same generator, seed and parameters) compared K3 with K3 declared with `PRIMARY KEY (project_id, environment, event_name, toDate(timestamp))`, without `distinct_id` and `event_id`. Both were settled, and measured with no dedupe mode and with `FINAL` plus `do_not_merge_across_partitions_select_final = 1`. All 52 measurements equalled the reference. This comes from the 10M run only; 100M was not run for this comparison.
+
+- Bytes read were identical for every query in both read modes. Warm medians were within noise, for example the 3-step `_env` funnel 14 ms against 21 ms, `_env` retention 88 against 96 ms, and `_allenv` trend 17 against 17 ms.
+- The primary index on disk (`primary_key_size`, summed over active parts) was 35,786 bytes for K3 and 6,860 bytes for the prefix key. Marks were 1,226 for both, and the compressed table size was identical (539,588,632 bytes).
+- The in-memory figure (`primary_key_bytes_in_memory`) was 27,316 bytes for both. It did not differ in this ClickHouse version, so the benchmark tables report it next to the on-disk size.
+- A straight-line projection of the on-disk index to 100M rows is about 0.36 MB against 0.07 MB. This is a projection, not a measurement.
+- The index is tiny either way and pruning did not change, so there is nothing to gain from a shorter primary key.
+- Decision: keep the whole sort key as the primary key and do not change the table.
+- Reproduce with `mise run bench:clickhouse:pk`.
+
 ### Benchmark results (100M rows)
 
 The 100M run used the same candidates, queries and seed, with 5,000,000 requested users and the read modes none, `FINAL`, `FINAL` with `do_not_merge_across_partitions_select_final = 1`, and `LIMIT 1 BY`. It loaded 100,000,000 unique events plus 2,004,354 retry rows, 1,156,068 identity links and 2,893,502 distinct users. Unmerged, each partitioned candidate held 205 parts per partition. The run made 416 measurements: 384 equalled the reference, 8 were labelled over-counts, and 24 failed on memory limits (listed below). No result disagreed with the reference.
@@ -315,6 +327,5 @@ These rules come from the `clickhouse-best-practices` skill (ADR-0007).
 - Open follow-ups:
   - Run the benchmark at 1B rows (optional).
   - Re-run the key and partition timings on quieter, larger hardware, to see whether the read-volume advantage of the key turns into time.
-  - Benchmark a `PRIMARY KEY` that is a prefix of the sort key. The primary index now holds the whole key, including a UUID.
   - Decide JSON, a map or hot columns for `properties`.
   - Retention defaults and erasure latency remain open, as in ADR-0003.
