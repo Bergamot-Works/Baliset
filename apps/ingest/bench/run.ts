@@ -5,11 +5,10 @@ import { once } from "node:events"
 import { cpus, loadavg, release, totalmem } from "node:os"
 import { fileURLToPath } from "node:url"
 
-import autocannon from "autocannon"
-
 import type { Framework } from "./servers"
 
 import { createBatch, EVENT_BYTES, EVENT_COUNT } from "./batch"
+import { load } from "./load"
 import { frameworks } from "./servers"
 
 const CONNECTIONS = 50
@@ -17,26 +16,6 @@ const WARM_UP_SECONDS = 5
 const DURATION_SECONDS = 30
 
 const body = JSON.stringify(createBatch())
-
-async function load(url: string, duration: number) {
-  const result = await autocannon({
-    body,
-    connections: CONNECTIONS,
-    duration,
-    headers: { "content-type": "application/json" },
-    method: "POST",
-    url,
-  })
-
-  // A failed request is cheaper than a validated one and would flatter the result.
-  if (result.errors > 0 || result.non2xx > 0) {
-    throw new Error(
-      `${url}: ${result.errors} errors, ${result.non2xx} non-2xx responses`,
-    )
-  }
-
-  return result
-}
 
 async function measure(framework: Framework) {
   const server = fork(
@@ -52,11 +31,18 @@ async function measure(framework: Framework) {
         throw new Error(`The ${framework} server exited with code ${code}`)
       }),
     ])
-    const url = `http://127.0.0.1:${port}/batch`
+    const options = {
+      body,
+      connections: CONNECTIONS,
+      url: `http://127.0.0.1:${port}/batch`,
+    }
 
-    await load(url, WARM_UP_SECONDS)
+    await load({ ...options, duration: WARM_UP_SECONDS })
 
-    const { latency, requests } = await load(url, DURATION_SECONDS)
+    const { latency, requests } = await load({
+      ...options,
+      duration: DURATION_SECONDS,
+    })
 
     return {
       framework,

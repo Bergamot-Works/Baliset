@@ -10,19 +10,21 @@ Workspace packages are TypeScript source with extensionless imports (`main: ./sr
 
 ## Decision
 
-1. **Fastify.** The maintainer chose Fastify so that ingest and the API share one HTTP stack: one set of hooks, logging and error behaviour to know, and one server to keep patched. The service contract stays plain HTTP plus the event schema. No client depends on Fastify, so the framework can be replaced without changing a client.
+1. **Fastify.** The maintainer chose Fastify so that ingest and the planned API can share one HTTP stack: one set of hooks, logging and error behaviour to know, and one server to keep patched. The service contract stays plain HTTP plus the event schema. No client depends on Fastify, so the framework can be replaced without changing a client.
 2. **The production output is a bundle.** `apps/ingest/build.ts` uses esbuild to write one ES module for Node 26, `main.mjs`, with a source map and `THIRD_PARTY_NOTICES.txt`, the licences of every npm package in the bundle. Fastify and pino are CommonJS and require Node built-ins, so a banner defines `require` through `createRequire`; without it the bundle fails at start.
 3. **The image contains the bundle, not the source tree.** A multi-stage Dockerfile builds the bundle, then copies it with the project's `LICENSE` and `NOTICE` into a slim Node 26 image that runs as a non-root user. There is no `node_modules`, `tsx` or package manager for the service in it. The process starts with `--enable-source-maps`, so stack frames name the TypeScript source.
-4. **`tsx` is for development only.** `mise run dev:ingest` runs the source directly. The bundler does not type-check; `typecheck` stays a separate target. A test builds the bundle into a directory outside the repository and starts it there, so a dependency left out of the bundle fails the test.
+4. **`tsx` is not in the production image.** Outside it, `tsx` runs the source for `mise run dev:ingest`, the build script, some tests and the benchmark. The bundler does not type-check; `typecheck` stays a separate target. A test builds the bundle into a directory outside the repository and starts it there, so a dependency left out of the bundle fails the test.
 5. **The Zod schemas are the authority for request validation.** Fastify's built-in JSON Schema validation is not used for events, and it is not a reason for choosing Fastify:
    - The exported JSON Schema leaves out the Zod refinements: the key count, nesting depth, `__proto__` and event size limits of ADR-0001.
    - Fastify's default Ajv options change the input instead of rejecting it (`removeAdditional: true`, `coerceTypes: 'array'`), which conflicts with the strict envelope.
 
-   JSON Schema validation may later be added as a fast check before Zod, never instead of it. It must then set `removeAdditional: false` and `coerceTypes: false`.
+   JSON Schema validation may later be added as a fast check before Zod, never instead of it. It must then set `removeAdditional: false` and `coerceTypes: false`, and handle the schema's draft: the exported schemas declare JSON Schema draft 2020-12, which Fastify's default Ajv instance does not know (see the check below).
+
+   Fastify's default JSON parser also runs before Zod and rejects some bodies with a 400. In `properties`, these are a `__proto__` key, which Zod rejects too, and a `constructor` object with a `prototype` key, which Zod accepts. In the second case the parser is stricter than the schema.
 
 ### Validation check
 
-Fastify 5.12.10 with `@fastify/ajv-compiler` 4.0.9, given the exported `EventInput` JSON Schema as the body schema:
+Fastify 5.12.10 with `@fastify/ajv-compiler` 4.0.9, given the exported `EventInput` JSON Schema as the body schema. The `$schema` keyword was removed for this measurement. As exported, the schema does not load: Fastify fails at `ready()` with `FST_ERR_SCH_VALIDATION_BUILD`, `no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`.
 
 | Event                         | Zod    | Fastify, default options             | Fastify, both options off |
 | ----------------------------- | ------ | ------------------------------------ | ------------------------- |
@@ -46,17 +48,17 @@ This is supporting evidence, not a gate. The same handler (parse a JSON batch, v
 | 2   | 3.5                         | 998.27             | 1,133.8         | 48 / 97 ms        | 43 / 83 ms     |
 | 3   | 8.0                         | 1,024.3            | 1,172.57        | 47 / 94 ms        | 42 / 83 ms     |
 
-**Hono was about 14% faster in all three runs.** The benchmark therefore does not support Fastify on speed; the decision rests on the shared stack. At this batch size Fastify handled about 100,000 events per second in one process.
+**Hono was about 14% faster in all three runs.** The benchmark therefore does not support Fastify on speed; the decision rests on sharing a stack with the planned API. At this batch size Fastify handled about 100,000 events per second in one process.
 
-A separate timing of the steps inside one process, on the same batch, took 0.64 ms for Zod validation, 0.16 ms for `JSON.parse` and 0.23 ms for `secure-json-parse`, the parser Fastify uses to reject prototype-poisoning keys. Validation is thus the largest single cost measured, and it is the same on both frameworks. The parser accounts for part of the difference between them; the rest was not investigated.
+A separate, one-off timing of the steps inside one process, on the same batch, took 0.64 ms for Zod validation, 0.16 ms for `JSON.parse` and 0.23 ms for `secure-json-parse`, the parser Fastify uses to reject prototype-poisoning keys. Validation is thus the largest single cost measured, and it is the same on both frameworks. The parser accounts for part of the difference between them; the rest was not investigated. `mise run bench:ingest` does not reproduce these three timings.
 
-`mise run bench:ingest` repeats the benchmark. It is not part of CI.
+`mise run bench:ingest` repeats the comparison in the table. It is not part of CI.
 
 ## Alternatives
 
-- **Hono.** Faster in the benchmark above, but it would be a second HTTP stack next to the API's.
+- **Hono.** Faster in the benchmark above, but it would be a second HTTP stack next to the one planned for the API.
 - **Run the source with `tsx` in production.** Rejected: it ships a transpiler in the image self-hosters run.
-- **Node's native TypeScript support.** Rejected: it needs explicit file extensions in the imports of every workspace package, and it forbids enums and parameter properties, which NestJS code uses.
+- **Node's native TypeScript support.** Rejected: it needs explicit file extensions in the imports of every workspace package, and it does not support enums or parameter properties. NestJS code commonly uses parameter properties for injection, so the planned API would be restricted too.
 
 ## Consequences
 
