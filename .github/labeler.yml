@@ -1,0 +1,30 @@
+# Applies the area labels to pull requests from the paths they touch (.github/workflows/labeler.yml).
+area:ingest:
+  - changed-files:
+      - any-glob-to-any-file: apps/ingest/**
+area:web:
+  - changed-files:
+      - any-glob-to-any-file: [apps/web/**, packages/ui/**]
+area:query:
+  - changed-files:
+      - any-glob-to-any-file: [packages/report-spec/**, packages/clickhouse/**]
+area:schema:
+  - changed-files:
+      - any-glob-to-any-file: [packages/schema/**, packages/db/**]
+area:sdk:
+  - changed-files:
+      - any-glob-to-any-file: packages/sdk-web/**
+area:plugins:
+  - changed-files:
+      - any-glob-to-any-file: [plugins/**, packages/plugin-sdk/**]
+area:auth:
+  - changed-files:
+      - any-glob-to-any-file:
+          [plugins/auth-*/**, plugins/rbac/**, plugins/scim/**]
+area:docs:
+  - changed-files:
+      - any-glob-to-any-file: [docs/**, "*.md"]
+area:infra:
+  - changed-files:
+      - any-glob-to-any-file:
+          [.github/**, deploy/**, mise.toml, nx.json, pnpm-workspace.yaml]
