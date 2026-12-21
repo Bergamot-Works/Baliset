@@ -18,7 +18,11 @@ run = "pnpm install --frozen-lockfile"
 
 [tasks.clean]
 description = "Remove build output and Nx cache"
-run = "rm -rf .nx dist coverage && pnpm exec nx reset"
+run = "rm -rf .nx dist apps/*/dist coverage && pnpm exec nx reset"
+
+[tasks.build]
+description = "Build every project that has a build target"
+run = "pnpm exec nx run-many -t build"
 
 [tasks.test]
 description = "Unit tests, all projects"
@@ -70,14 +74,14 @@ done
 [tasks."check:affected"]
 description = "What CI runs: affected projects, root-file formatting, licenses"
 run = [
-  "pnpm exec nx affected -t lint format typecheck test",
+  "pnpm exec nx affected -t lint format typecheck test build",
   "pnpm exec prettier --check \"*.{json,mjs,md,yml}\" .github docs",
   "mise run license",
 ]
 
 [tasks.check]
 description = "Full run of every project"
-depends = ["lint", "format:check", "typecheck", "test", "license"]
+depends = ["lint", "format:check", "typecheck", "test", "build", "license"]
 
 [tasks."pr:check"]
 description = "Fail if the pull request body (PR_BODY) lacks a summary or a linked issue, or has an unticked checkbox (see .github/pull_request_template.md)"

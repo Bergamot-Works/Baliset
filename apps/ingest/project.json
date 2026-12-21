@@ -1,5 +1,6 @@
 {
   "targets": {
+    "build": {},
     "lint": {},
     "format": {},
     "typecheck": {},

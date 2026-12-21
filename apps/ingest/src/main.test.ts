@@ -1,12 +1,9 @@
 import { spawnSync } from "node:child_process"
-import { once } from "node:events"
-import type { AddressInfo } from "node:net"
-import { createServer } from "node:net"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-import { startEntry } from "./test-utils"
+import { freePort, startEntry } from "./test-utils"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -27,20 +24,6 @@ describe("main", () => {
     expect(result.stderr).toContain("PORT")
     expect(result.stdout + result.stderr).not.toContain("secret-marker")
   }, 30_000)
-
-  // The port is not under test here, but it has to be free.
-  async function freePort() {
-    const server = createServer().listen(0, "127.0.0.1")
-
-    await once(server, "listening")
-
-    const { port } = server.address() as AddressInfo
-
-    server.close()
-    await once(server, "close")
-
-    return String(port)
-  }
 
   async function start(preload?: string) {
     return startEntry("src/main.ts", {
