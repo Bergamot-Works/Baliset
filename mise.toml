@@ -52,8 +52,20 @@ description = "Typecheck all projects"
 run = "pnpm exec nx run-many -t typecheck"
 
 [tasks.license]
-description = "Fail on incompatible dependency licenses"
-run = "pnpm exec license-checker-rseidelsohn --summary --excludePrivatePackages --failOn \"AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-3.0\" --excludePackages \"$(paste -sd ';' license-allowlist.txt)\""
+description = "Fail on incompatible dependency licenses, in the root and every workspace package"
+run = '''
+set -eu
+failOn="AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-3.0"
+# Passing an empty --excludePackages would silently drop every scoped (@...) package.
+exclude=$(grep -v '^[[:space:]]*$' license-allowlist.txt | paste -sd ';' -)
+# pnpm does not hoist workspace dependencies, so each package has to be checked on its own.
+dirs=$(pnpm -r ls --depth -1 --parseable)
+printf '%s\n' "$dirs" | while IFS= read -r dir; do
+  echo "license: $dir"
+  pnpm exec license-checker-rseidelsohn --start "$dir" --summary --excludePrivatePackages \
+    --failOn "$failOn" ${exclude:+--excludePackages "$exclude"} </dev/null
+done
+'''
 
 [tasks."check:affected"]
 description = "What CI runs: affected projects, root-file formatting, licenses"
