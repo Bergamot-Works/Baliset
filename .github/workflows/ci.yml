@@ -79,3 +79,9 @@ jobs:
       - run: mise run db:clickhouse:check
       # Generated DB types must match the migrations.
       - run: mise run db:types:check
+      # The ingest image must build and its container must report healthy.
+      - id: ingest
+        run: mise run ingest:up
+      - if: failure() && steps.ingest.outcome == 'failure'
+        run: mise run ingest:logs
+      - run: mise run ingest:down

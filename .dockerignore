@@ -1,0 +1,7 @@
+# The ingest image builds with the workspace root as its context.
+.git
+**/node_modules
+**/.env*
+**/dist
+**/coverage
+.nx
