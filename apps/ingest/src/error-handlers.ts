@@ -1,0 +1,65 @@
+import { STATUS_CODES } from "node:http"
+import type { Socket } from "node:net"
+
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify"
+
+import { describeError, errorStatus } from "./logging"
+
+// Fixed messages and bodies only: nothing from the request is logged or echoed.
+
+function errorBody(statusCode: number) {
+  return { error: STATUS_CODES[statusCode], statusCode }
+}
+
+export function handleError(
+  error: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
+  const statusCode = errorStatus(error)
+  const level = statusCode >= 500 ? "error" : "info"
+
+  request.log[level]({ err: error, req: request }, "request failed")
+  void reply.code(statusCode).send(errorBody(statusCode))
+}
+
+export function handleNotFound(request: FastifyRequest, reply: FastifyReply) {
+  request.log.info({ req: request, statusCode: 404 }, "route not found")
+  void reply.code(404).send(errorBody(404))
+}
+
+const clientErrorStatus: Record<string, number> = {
+  ERR_HTTP_REQUEST_TIMEOUT: 408,
+  HPE_HEADER_OVERFLOW: 431,
+}
+
+/** Answers a request that the HTTP parser rejected, and closes the connection. */
+export function handleClientError(
+  log: FastifyBaseLogger,
+  error: NodeJS.ErrnoException,
+  socket: Socket,
+) {
+  // The client is gone, so there is nobody to answer.
+  if (error.code === "ECONNRESET" || socket.destroyed) return
+
+  const statusCode = clientErrorStatus[error.code ?? ""] ?? 400
+
+  log.info(describeError(error, statusCode), "client error")
+
+  if (socket.writable) {
+    const body = JSON.stringify(errorBody(statusCode))
+
+    socket.write(
+      [
+        `HTTP/1.1 ${statusCode} ${STATUS_CODES[statusCode]}`,
+        "Connection: close",
+        "Content-Type: application/json",
+        `Content-Length: ${Buffer.byteLength(body)}`,
+        "",
+        body,
+      ].join("\r\n"),
+    )
+  }
+
+  socket.destroy()
+}

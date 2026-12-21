@@ -18,6 +18,40 @@ async function main() {
 
   const app = buildApp(config)
 
+  // By default Node prints the error with its message, which can quote a request.
+  for (const [event, message] of [
+    ["uncaughtException", "uncaught exception"],
+    ["unhandledRejection", "unhandled rejection"],
+  ] as const) {
+    process.on(event, (error: unknown) => {
+      app.log.fatal({ err: error }, message)
+      process.exit(1)
+    })
+  }
+
+  let listening = false
+  let stopping = false
+
+  function close() {
+    app.close().catch(() => {
+      process.stderr.write("ingest: failed to shut down cleanly\n")
+      process.exitCode = 1
+    })
+  }
+
+  // The first signal closes the app, once it is listening. A second one of
+  // either kind exits explicitly: as PID 1 in a container, Node gets no default
+  // signal action to fall back on.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.on(signal, () => {
+      if (stopping) process.exit(1)
+
+      stopping = true
+
+      if (listening) close()
+    })
+  }
+
   try {
     await app.listen({ host: config.host, port: config.port })
   } catch {
@@ -28,14 +62,11 @@ async function main() {
     return
   }
 
-  // Once: a second signal falls through to the default and kills the process.
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    process.once(signal, () => {
-      app.close().catch(() => {
-        process.stderr.write("ingest: failed to shut down cleanly\n")
-        process.exitCode = 1
-      })
-    })
+  listening = true
+
+  if (stopping) {
+    close()
+    return
   }
 
   app.log.info({ maxEventBytes: MAX_EVENT_BYTES }, "ingest started")
