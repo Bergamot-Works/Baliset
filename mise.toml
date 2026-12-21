@@ -75,7 +75,7 @@ set -eu
 body=$(printf '%s\n' "${PR_BODY:-}" | tr -d '\r' | perl -0777 -pe 's/<!--.*?-->//gs')
 bad=0
 summary=$(printf '%s\n' "$body" | awk '/^## /{f=($0 ~ /^## What and why/); next} f' | tr -d '[:space:]')
-if [ "${#summary}" -lt 20 ]; then
+if [ "$(printf '%s' "$summary" | wc -c)" -lt 20 ]; then
   echo "PR: fill in the 'What and why' section (at least a sentence)."; bad=1
 fi
 if ! printf '%s\n' "$body" | grep -Eiq '(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed)|refs?) +[A-Za-z0-9_./-]*#[0-9]+|^no issue:[[:space:]]*[^[:space:]]'; then
