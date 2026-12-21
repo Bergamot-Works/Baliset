@@ -67,6 +67,30 @@ run = [
 description = "Full run of every project"
 depends = ["lint", "format:check", "typecheck", "test", "license"]
 
+[tasks."dco:check"]
+description = "Fail if a non-merge commit in DCO_BASE..DCO_HEAD (default HEAD) lacks a Signed-off-by trailer matching its author or committer (ADR-0011)"
+run = '''
+set -eu
+base="${DCO_BASE:?set DCO_BASE to the commit the branch starts from, e.g. origin/main}"
+head="${DCO_HEAD:-HEAD}"
+bad=0
+for sha in $(git rev-list --no-merges "$base..$head"); do
+  author=$(git log -1 --format='%an <%ae>' "$sha")
+  committer=$(git log -1 --format='%cn <%ce>' "$sha")
+  signed=$(git log -1 --format=%B "$sha" | git interpret-trailers --parse | grep -i '^signed-off-by:' | sed 's/^[^:]*: *//' || true)
+  if ! printf '%s\n' "$signed" | grep -Fxq -e "$author" -e "$committer"; then
+    echo "DCO: $(git log -1 --format='%h %s' "$sha")"
+    echo "     needs a trailer 'Signed-off-by: $author' (git commit -s --amend, or git rebase --signoff)"
+    bad=1
+  fi
+done
+if [ "$bad" -ne 0 ]; then
+  echo "Commits above are not signed off. See CONTRIBUTING.md, 'Sign your commits'." >&2
+  exit 1
+fi
+echo "DCO: all commits in $base..$head are signed off"
+'''
+
 [tasks."test:api"]
 description = "test: api"
 run = "pnpm exec nx run @baliset/api:test"

@@ -60,6 +60,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@v5
+      # Every commit in a pull request needs a Signed-off-by trailer (DCO, ADR-0011).
+      - name: DCO sign-off
+        if: github.event_name == 'pull_request'
+        env:
+          DCO_BASE: ${{ github.event.pull_request.base.sha }}
+          DCO_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: mise run dco:check
       - run: mise run setup
       - run: mise run check:affected
       # Migrations must apply cleanly to an empty ClickHouse, twice.
