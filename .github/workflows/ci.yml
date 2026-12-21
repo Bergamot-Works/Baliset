@@ -61,12 +61,18 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5
       # Every commit in a pull request needs a Signed-off-by trailer (DCO, ADR-0011).
+      # Dependabot cannot sign off or fill in the template; a maintainer reviews its pull requests.
       - name: DCO sign-off
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           DCO_BASE: ${{ github.event.pull_request.base.sha }}
           DCO_HEAD: ${{ github.event.pull_request.head.sha }}
         run: mise run dco:check
+      - name: Pull request template
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: mise run pr:check
       - run: mise run setup
       - run: mise run check:affected
       # Migrations must apply cleanly to an empty ClickHouse, twice.
