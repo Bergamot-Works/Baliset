@@ -15,7 +15,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@types/autocannon": "^7.12.7",
+    "autocannon": "^9.0.0",
     "esbuild": "^0.28.2",
+    "hono": "^5.0.3",
     "tsx": "^4.23.16"
   }
 }
