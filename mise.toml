@@ -67,6 +67,54 @@ run = [
 description = "Full run of every project"
 depends = ["lint", "format:check", "typecheck", "test", "license"]
 
+[tasks."pr:check"]
+description = "Fail if the pull request body (PR_BODY) lacks a summary or a linked issue, or has an unticked checkbox (see .github/pull_request_template.md)"
+run = '''
+set -eu
+# Strip HTML comments (the template's instructions) and carriage returns before checking.
+body=$(printf '%s\n' "${PR_BODY:-}" | tr -d '\r' | perl -0777 -pe 's/<!--.*?-->//gs')
+bad=0
+summary=$(printf '%s\n' "$body" | awk '/^## /{f=($0 ~ /^## What and why/); next} f' | tr -d '[:space:]')
+if [ "$(printf '%s' "$summary" | wc -c)" -lt 20 ]; then
+  echo "PR: fill in the 'What and why' section (at least a sentence)."; bad=1
+fi
+if ! printf '%s\n' "$body" | grep -Eiq '(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed)|refs?) +[A-Za-z0-9_./-]*#[0-9]+|^no issue:[[:space:]]*[^[:space:]]'; then
+  echo "PR: link an issue ('Closes #123' or 'Refs #123'), or write 'No issue: <reason>' under 'Linked issue'."; bad=1
+fi
+if printf '%s\n' "$body" | grep -Eq '^[[:space:]]*[-*] \[ \]'; then
+  echo "PR: these checklist items are not ticked (tick them, or delete the section if it does not apply):"
+  printf '%s\n' "$body" | grep -E '^[[:space:]]*[-*] \[ \]' | sed 's/^/  /'; bad=1
+elif ! printf '%s\n' "$body" | grep -Eq '^[[:space:]]*[-*] \[[xX]\]'; then
+  echo "PR: the checklist is missing; keep the template's checklist and tick it."; bad=1
+fi
+[ "$bad" -eq 0 ] && echo "PR: body follows the template"
+exit "$bad"
+'''
+
+[tasks."dco:check"]
+description = "Fail if a non-merge commit in DCO_BASE..DCO_HEAD (default HEAD) lacks a Signed-off-by trailer matching its author or committer (ADR-0011)"
+run = '''
+set -eu
+base="${DCO_BASE:?set DCO_BASE to the commit the branch starts from, e.g. origin/main}"
+head="${DCO_HEAD:-HEAD}"
+bad=0
+for sha in $(git rev-list --no-merges "$base..$head"); do
+  author=$(git log -1 --format='%an <%ae>' "$sha")
+  committer=$(git log -1 --format='%cn <%ce>' "$sha")
+  signed=$(git log -1 --format=%B "$sha" | git interpret-trailers --parse | grep -i '^signed-off-by:' | sed 's/^[^:]*: *//' || true)
+  if ! printf '%s\n' "$signed" | grep -Fxq -e "$author" -e "$committer"; then
+    echo "DCO: $(git log -1 --format='%h %s' "$sha")"
+    echo "     needs a trailer 'Signed-off-by: $author' (git commit -s --amend, or git rebase --signoff)"
+    bad=1
+  fi
+done
+if [ "$bad" -ne 0 ]; then
+  echo "Commits above are not signed off. See CONTRIBUTING.md, 'Sign your commits'." >&2
+  exit 1
+fi
+echo "DCO: all commits in $base..$head are signed off"
+'''
+
 [tasks."test:api"]
 description = "test: api"
 run = "pnpm exec nx run @baliset/api:test"
