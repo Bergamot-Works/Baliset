@@ -4,6 +4,15 @@
     "format": {},
     "typecheck": {},
     "test": {},
-    "test:e2e": {}
+    "test:e2e": {},
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "cache": false,
+      "options": {
+        "command": "tsx watch src/main.ts",
+        "cwd": "{projectRoot}"
+      }
+    }
   }
 }
