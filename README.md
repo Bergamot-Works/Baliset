@@ -47,7 +47,7 @@ Requires [mise](https://mise.jdx.dev), which installs the pinned Node and pnpm.
 ```sh
 mise install
 mise run setup
-mise run check   # lint, format, typecheck, tests, license check
+mise run check   # lint, format, typecheck, tests, build, license check
 ```
 
 `mise tasks` lists everything, for example `test:api`, `test:api:e2e`, `test:web`, `lint:fix`, `format`. All scripts live in `mise.toml`; there are no `package.json` scripts.
