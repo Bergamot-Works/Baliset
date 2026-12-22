@@ -61,30 +61,42 @@ describe("the status of a failed request", () => {
   })
 })
 
-describe("an error after the connection is gone", () => {
-  function handle(statusCode: number) {
+describe("an error on a request the HTTP parser rejected", () => {
+  function fail(statusCode: number, { rejected = true } = {}) {
     const log = { error: vi.fn(), info: vi.fn() }
     const reply = { statusCode: 200, code: vi.fn(), send: vi.fn() }
+    const socket = { destroyed: false, writable: false, destroy: vi.fn() }
 
     reply.code.mockReturnValue(reply)
+
+    if (rejected) {
+      handleClientError(
+        { info: vi.fn() } as unknown as FastifyBaseLogger,
+        Object.assign(new Error(MARKER), { code: "HPE_INVALID_EOF_STATE" }),
+        socket as unknown as Socket,
+      )
+    }
+
+    socket.destroyed = true
     handleError(
       Object.assign(new Error(MARKER), { statusCode }),
-      { log, raw: { socket: { destroyed: true } } } as never,
+      { log, raw: { socket } } as never,
       reply as never,
     )
 
-    return { log, reply }
+    return log
   }
 
-  it("is not logged again, or answered, when the client caused it", () => {
-    const { log, reply } = handle(400)
-
-    expect(log.info).not.toHaveBeenCalled()
-    expect(reply.send).not.toHaveBeenCalled()
+  it("is not logged a second time", () => {
+    expect(fail(400).info).not.toHaveBeenCalled()
   })
 
   it("is still logged when the server caused it", () => {
-    expect(handle(500).log.error).toHaveBeenCalled()
+    expect(fail(500).error).toHaveBeenCalled()
+  })
+
+  it("is logged when the client left without a parser error", () => {
+    expect(fail(400, { rejected: false }).info).toHaveBeenCalled()
   })
 })
 

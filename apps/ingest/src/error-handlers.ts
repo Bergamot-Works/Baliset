@@ -7,6 +7,9 @@ import { AnsweredError, describeError, errorStatus } from "./logging"
 
 // Fixed messages and bodies only: nothing from the request is logged or echoed.
 
+// Connections whose failure handleClientError has already logged.
+const rejected = new WeakSet<Socket>()
+
 function errorBody(statusCode: number) {
   return { error: STATUS_CODES[statusCode], statusCode }
 }
@@ -17,9 +20,9 @@ export function handleError(
   reply: FastifyReply,
 ) {
   const statusCode = errorStatus(error, reply.statusCode)
-  // The client aborted or sent a broken body: handleClientError has logged it,
-  // and there is nobody left to answer.
-  if (statusCode < 500 && request.raw.socket.destroyed) return
+  // A broken or aborted body reaches both handlers. Log it once: the status
+  // here was never sent.
+  if (statusCode < 500 && rejected.has(request.raw.socket)) return
 
   const level = statusCode >= 500 ? "error" : "info"
 
@@ -50,6 +53,7 @@ export function handleClientError(
 
   const statusCode = clientErrorStatus[error.code ?? ""] ?? 400
 
+  rejected.add(socket)
   log.info(describeError(error, statusCode), "client error")
 
   if (socket.writable) {
