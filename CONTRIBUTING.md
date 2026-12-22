@@ -35,6 +35,14 @@ mise run db:down    # stop, keep data
 
 Dev credentials (`baliset` / `baliset`, database `baliset`) are local-only.
 
+## Local ingest service
+
+```sh
+mise run dev:ingest  # run from source, restarting on changes
+mise run ingest:up   # needs Docker: build the image, start it, check /health
+mise run ingest:down # stop and remove the container (databases keep running)
+```
+
 Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
 CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull requests and the merge queue. On pull requests it first verifies the DCO sign-offs and the pull request description; then `nx affected` for lint, format, typecheck and test, then root-file formatting and the license check (`mise run check:affected`). Dependabot pull requests skip the sign-off and description checks. The workflow has read-only `contents` permission. `main` is protected by the "Protect Main" ruleset, which lists `check` as a required status check (source: GitHub Actions) and uses a squash-only merge queue.

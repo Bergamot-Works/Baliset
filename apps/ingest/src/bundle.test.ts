@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import type { AddressInfo } from "node:net"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
@@ -185,5 +185,37 @@ describe("the production bundle", () => {
     expect(notices).toContain("James Sumners")
     expect(notices).not.toContain("@baliset/")
     expect(notices).not.toContain("esbuild@")
+  })
+
+  it("has a notice for every package in the source map", async () => {
+    const outdir = join(root, "main")
+    const { sources } = JSON.parse(
+      await readFile(join(outdir, "main.mjs.map"), "utf8"),
+    ) as { sources: string[] }
+    const directories = new Set(
+      sources.flatMap(
+        (path) => /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/.exec(path) ?? [],
+      ),
+    )
+    const bundled = await Promise.all(
+      [...directories].map(async (directory) => {
+        const { name, version } = JSON.parse(
+          await readFile(resolve(outdir, directory, "package.json"), "utf8"),
+        ) as { name: string; version: string }
+
+        return `${name}@${version}`
+      }),
+    )
+    const notices = await readFile(
+      join(outdir, "THIRD_PARTY_NOTICES.txt"),
+      "utf8",
+    )
+    const headings = notices
+      .split(`\n${"-".repeat(80)}\n\n`)
+      .slice(1)
+      .map((notice) => notice.slice(0, notice.indexOf(" (")))
+
+    expect(bundled).toContainEqual(expect.stringMatching(/^fastify@/))
+    expect(headings).toEqual(expect.arrayContaining(bundled))
   })
 })

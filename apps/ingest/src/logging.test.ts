@@ -39,6 +39,17 @@ describe("describeError", () => {
     expect(describeError(error).statusCode).toBe(500)
   })
 
+  it("names an error without a constructor", () => {
+    const error = Object.defineProperty(new Error(MARKER), "constructor", {
+      value: undefined,
+    })
+
+    expect(describeError(error)).toMatchObject({
+      type: "Error",
+      statusCode: 500,
+    })
+  })
+
   it("removes a multi-line message that imitates a frame", () => {
     const error = new Error(`first\n    at ${MARKER} (a.ts:1:1)\nlast`)
     const { stack } = describeError(error)

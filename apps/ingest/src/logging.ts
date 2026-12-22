@@ -15,14 +15,29 @@ export interface ErrorDescription {
   type: string
 }
 
-/** The 4xx or 5xx status an error carries, or 500. */
-export function errorStatus(error: unknown): number {
-  const status = (error as { statusCode?: unknown } | null | undefined)
-    ?.statusCode
-
+function isErrorStatus(status: unknown): status is number {
   return typeof status === "number" && status >= 400 && status <= 599
-    ? status
-    : 500
+}
+
+/**
+ * As Fastify's default: the error's `statusCode`, its `status`, the status
+ * already set on the reply, or 500.
+ */
+export function errorStatus(error: unknown, replyStatus?: number): number {
+  const { status, statusCode } = (error ?? {}) as {
+    status?: unknown
+    statusCode?: unknown
+  }
+
+  return [statusCode, status, replyStatus].find(isErrorStatus) ?? 500
+}
+
+/** An error to be logged with the status it was answered with. */
+export class AnsweredError {
+  constructor(
+    readonly error: unknown,
+    readonly statusCode: number,
+  ) {}
 }
 
 /** What may be logged about an error: never its message. */
@@ -36,7 +51,7 @@ export function describeError(
   const stack = statusCode >= 500 ? stackFrames(error) : undefined
 
   return {
-    type: error.constructor.name,
+    type: error.constructor?.name ?? "Error",
     ...(typeof code === "string" && { code }),
     statusCode,
     ...(stack && { stack }),
@@ -83,7 +98,9 @@ export function loggingOptions(level: string) {
       serializers: {
         // Fastify's type demands the message and stack that are left out here.
         err: (error: unknown) =>
-          describeError(error) as Required<ErrorDescription> & {
+          (error instanceof AnsweredError
+            ? describeError(error.error, error.statusCode)
+            : describeError(error)) as Required<ErrorDescription> & {
             message: string
           },
         req: (request: FastifyRequest) => ({
@@ -93,6 +110,8 @@ export function loggingOptions(level: string) {
       },
       hooks: {
         // Without a message of its own, a line gets the error's message.
+        // Never pass error text as the message: log.error(err, err.message)
+        // would leak it, because this hook leaves given messages alone.
         logMethod(args, method) {
           const [first, message] = args as unknown[]
           const hasError =

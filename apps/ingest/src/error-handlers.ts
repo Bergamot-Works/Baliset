@@ -3,7 +3,7 @@ import type { Socket } from "node:net"
 
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify"
 
-import { describeError, errorStatus } from "./logging"
+import { AnsweredError, describeError, errorStatus } from "./logging"
 
 // Fixed messages and bodies only: nothing from the request is logged or echoed.
 
@@ -16,10 +16,12 @@ export function handleError(
   request: FastifyRequest,
   reply: FastifyReply,
 ) {
-  const statusCode = errorStatus(error)
+  const statusCode = errorStatus(error, reply.statusCode)
   const level = statusCode >= 500 ? "error" : "info"
 
-  request.log[level]({ err: error, req: request }, "request failed")
+  const err = new AnsweredError(error, statusCode)
+
+  request.log[level]({ err, req: request }, "request failed")
   void reply.code(statusCode).send(errorBody(statusCode))
 }
 

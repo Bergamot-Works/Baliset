@@ -1,6 +1,7 @@
 # The ingest image builds with the workspace root as its context. Everything is
-# left out unless listed here, so local and untracked files stay out. A new
-# workspace dependency of the ingest service needs its own line.
+# left out unless listed here. Listed directories are copied as they are on disk,
+# including untracked files that no pattern below excludes. A new workspace
+# dependency of the ingest service needs its own line.
 *
 !LICENSE
 !NOTICE
