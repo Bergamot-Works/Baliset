@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/baliset-logo-stacked-dark.svg">
+    <img src="docs/brand/logo/baliset-logo-stacked-light.svg" alt="Baliset" width="200">
+  </picture>
+</p>
+
 # Baliset
 
 **Open-source product analytics you own.**

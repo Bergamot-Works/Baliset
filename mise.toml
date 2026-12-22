@@ -314,3 +314,7 @@ run = [
 [tasks."bench:clickhouse:pk"]
 description = "ClickHouse PRIMARY KEY prefix comparison at 10,000,000 rows (K3 and K3 with a shorter PRIMARY KEY); long-running, not part of CI"
 run = "CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/baliset} pnpm --filter @baliset/clickhouse exec tsx bench/run.ts all --rows 10000000 --database baliset_bench_pk --candidates events_k3,events_k3_pk,events_truth --modes none,final_nmp --states settled --out bench/out/pk"
+
+[tasks."brand:icons"]
+description = "Generate favicons, touch icons and the social preview from docs/brand/logo"
+run = "node scripts/brand/generate-icons.mjs"
