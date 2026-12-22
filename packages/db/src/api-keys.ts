@@ -40,33 +40,36 @@ interface Organization {
 }
 
 // The one organization a key command acts in: the named one, or the only one.
-// Undefined if there is none at all.
-async function resolveOrganization(
+async function requireOrganization(
   db: Kysely<DB>,
   slug: string | undefined,
-): Promise<Organization | undefined> {
-  const organizations = await db
+): Promise<Organization> {
+  const [organization, another] = await db
     .selectFrom("organizations")
     .select(["id", "slug"])
     .$if(slug !== undefined, (query) => query.where("slug", "=", slug ?? ""))
     .limit(2)
     .execute()
-  if (slug !== undefined && organizations.length === 0) {
-    throw new Error("No organization has the slug given with --org")
-  }
-  if (organizations.length > 1) {
+  if (another) {
     throw new Error("There are several organizations: name one with --org")
   }
-  return organizations[0]
+  if (!organization) {
+    throw new Error(
+      slug === undefined
+        ? "There is no organization yet"
+        : "No organization has the slug given with --org",
+    )
+  }
+  return organization
 }
 
-async function requireOrganization(
-  db: Kysely<DB>,
-  slug: string | undefined,
-): Promise<Organization> {
-  const organization = await resolveOrganization(db, slug)
-  if (!organization) throw new Error("There is no organization yet")
-  return organization
+async function hasOrganization(db: Kysely<DB>): Promise<boolean> {
+  const row = await db
+    .selectFrom("organizations")
+    .select("id")
+    .limit(1)
+    .executeTakeFirst()
+  return row !== undefined
 }
 
 // The inserts below do nothing if the row exists, also when a concurrent
@@ -158,8 +161,9 @@ export async function createApiKey(
 
   return db.transaction().execute(async (trx) => {
     const organization =
-      (await resolveOrganization(trx, org)) ??
-      (await createDefaultOrganization(trx))
+      (org ?? "default") === "default" && !(await hasOrganization(trx))
+        ? await createDefaultOrganization(trx)
+        : await requireOrganization(trx, org)
     const projectId = await ensureProject(trx, organization.id, project)
     const environmentId = await ensureEnvironment(
       trx,

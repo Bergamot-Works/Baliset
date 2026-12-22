@@ -176,6 +176,24 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
     expect(await counts()).toMatchObject({ organizations: 1, keys: 1 })
   })
 
+  it("accepts --org default for the first organization, and no other name", async () => {
+    await expect(
+      createApiKey(temp.db, { ...defaults, org: "acme" }),
+    ).rejects.toThrow(/no organization has the slug/i)
+    expect(await counts()).toMatchObject({ organizations: 0 })
+
+    await createApiKey(temp.db, { ...defaults, org: "default" })
+    expect(await listApiKeys(temp.db, { org: "default" })).toHaveLength(1)
+  })
+
+  it("does not create organization default next to another one", async () => {
+    await addOrg("acme")
+    await expect(
+      createApiKey(temp.db, { ...defaults, org: "default" }),
+    ).rejects.toThrow(/no organization has the slug/i)
+    expect(await counts()).toMatchObject({ organizations: 1, keys: 0 })
+  })
+
   it("acts only within one of several organizations", async () => {
     await addOrg("org-a")
     await addOrg("org-b")
