@@ -42,7 +42,7 @@ describe.skipIf(!adminUrl)("migration runner", () => {
   let temp: TempDatabase
   const dirs: string[] = []
   beforeAll(async () => {
-    temp = await withTempDatabase()
+    temp = await withTempDatabase({ migrate: false })
   })
   afterAll(async () => {
     await temp.dispose()
@@ -83,7 +83,7 @@ describe.skipIf(!adminUrl)("migration runner", () => {
   }
 
   async function fresh(): Promise<TempDatabase> {
-    return withTempDatabase()
+    return withTempDatabase({ migrate: false })
   }
 
   it("reports pending, applies all in order, then is a no-op", async () => {

@@ -1,4 +1,4 @@
-import type { EventRow } from "../src/test-utils"
+import type { EventRow } from "../src/event-writer"
 import type { QueryResult, QuerySpec, RetentionRow, TrendRow } from "./queries"
 
 import {

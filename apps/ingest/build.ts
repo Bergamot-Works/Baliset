@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url"
 import type { Metafile } from "esbuild"
 import { build } from "esbuild"
 
+import { migrationNames } from "@baliset/clickhouse"
+
 const projectRoot = fileURLToPath(new URL(".", import.meta.url))
 
 /**
@@ -26,6 +28,10 @@ export async function bundle({
       js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
     },
     bundle: true,
+    // The service checks that these are applied; their files are not shipped.
+    define: {
+      __CLICKHOUSE_MIGRATION_NAMES__: JSON.stringify(migrationNames()),
+    },
     entryPoints: [entry],
     format: "esm",
     logLevel: "warning",

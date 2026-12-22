@@ -14,6 +14,7 @@ import { join, resolve } from "node:path"
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
+import { withTempDatabase } from "@baliset/clickhouse/testing"
 import { MAX_EVENT_BYTES } from "@baliset/schema"
 
 import type { LogLine } from "./test-utils"
@@ -39,6 +40,10 @@ describe("the production bundle", () => {
       bundle({
         entry: "src/main.fixture.ts",
         outdir: join(root, "main-fixture"),
+      }),
+      bundle({
+        entry: "src/clickhouse.fixture.ts",
+        outdir: join(root, "clickhouse-fixture"),
       }),
     ])
   }, 60_000)
@@ -174,6 +179,23 @@ describe("the production bundle", () => {
         new RegExp(`^at .*${frame} .*/src/main\\.fixture\\.ts:\\d+:\\d+`),
       )
       expect(service.output()).not.toContain(MARKER)
+    },
+    30_000,
+  )
+
+  it.skipIf(!process.env["CLICKHOUSE_URL"]).each([false, true])(
+    "knows the ClickHouse migrations without their files (migrated: %s)",
+    async (migrated) => {
+      const temp = await withTempDatabase({ migrate: migrated })
+
+      try {
+        const service = run("clickhouse-fixture", { CLICKHOUSE_URL: temp.url })
+
+        expect(await service.exited).toBe(0)
+        expect(service.lines()).toEqual([{ migrated }])
+      } finally {
+        await temp.dispose()
+      }
     },
     30_000,
   )

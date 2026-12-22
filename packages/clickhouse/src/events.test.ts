@@ -4,13 +4,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { migrationsDir } from "./sql-files"
-import {
-  applyMigrations,
-  count,
-  insertEvents,
-  makeEvent,
-  queryRows,
-} from "./test-utils"
+import { count, insertEvents, makeEvent, queryRows } from "./test-utils"
 import { type TempDatabase, withTempDatabase } from "./testing"
 
 const adminUrl = process.env["CLICKHOUSE_URL"]
@@ -21,7 +15,6 @@ describe.skipIf(!adminUrl)("events dedupe (merge-time)", () => {
 
   beforeAll(async () => {
     temp = await withTempDatabase()
-    await applyMigrations(temp.client)
     await temp.client.command({ query: `SYSTEM STOP MERGES ${ev()}` })
   })
   afterAll(async () => {

@@ -8,7 +8,6 @@ import {
   type FieldDescriptor,
   findDrift,
 } from "./drift"
-import { migrateToLatest } from "./migrate"
 import { queryRows } from "./test-utils"
 import { type TempDatabase, withTempDatabase } from "./testing"
 
@@ -186,7 +185,6 @@ describe.skipIf(!adminUrl)("StoredEvent and events table drift", () => {
 
   beforeAll(async () => {
     temp = await withTempDatabase()
-    await migrateToLatest(temp.client)
   })
   afterAll(async () => {
     await temp?.dispose()

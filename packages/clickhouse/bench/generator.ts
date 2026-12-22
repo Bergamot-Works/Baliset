@@ -1,4 +1,4 @@
-import type { EventRow } from "../src/test-utils"
+import type { EventRow } from "../src/event-writer"
 
 // Seeded synthetic workload. Everything is a pure function of the parameters:
 // user attributes come from stateless hashes, event content from a per-user

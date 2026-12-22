@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import {
-  applyMigrations,
   count,
   insertEvents,
   makeEvent,
@@ -41,7 +40,6 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
 
   beforeAll(async () => {
     temp = await withTempDatabase()
-    await applyMigrations(temp.client)
     // Keep unmerged parts visible in both tables so aggregation and dedupe
     // behaviour is deterministic.
     for (const t of ["events", "identity_links"]) {

@@ -229,6 +229,9 @@ importers:
 
   apps/ingest:
     dependencies:
+      '@baliset/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
       '@baliset/schema':
         specifier: workspace:*
         version: link:../../packages/schema
