@@ -10,7 +10,13 @@ import {
 } from "./error-handlers"
 import { loggingOptions } from "./logging"
 
-export function buildApp(config: Config) {
+// How long a client has to send a whole request. Fastify's default is no limit.
+const REQUEST_TIMEOUT_MS = 30_000
+
+export function buildApp(
+  config: Config,
+  { requestTimeoutMs = REQUEST_TIMEOUT_MS } = {},
+) {
   const app = Fastify({
     ...loggingOptions(config.logLevel),
     clientErrorHandler(this: FastifyInstance, error, socket) {
@@ -18,6 +24,12 @@ export function buildApp(config: Config) {
     },
     // Errors raised by the router, before a route and its error handler apply.
     frameworkErrors: handleError,
+    // Node swaps the two limits if the one for headers is the larger.
+    http: {
+      connectionsCheckingInterval: Math.min(requestTimeoutMs, 5_000),
+      headersTimeout: requestTimeoutMs,
+    },
+    requestTimeout: requestTimeoutMs,
   })
 
   app.setErrorHandler(handleError)

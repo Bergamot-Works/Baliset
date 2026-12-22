@@ -64,3 +64,4 @@ A separate, one-off timing of the steps inside one process, on the same batch, t
 - Bundled packages are not visible as `node_modules` in the image, so a scanner that looks for installed packages will not find them. The lockfile and the notices file are the record.
 - A dependency that loads files or modules by a computed path may not survive bundling. The bundle test covers what the service does at start, on requests and on shutdown.
 - The Node major version appears in `mise.toml`, in the esbuild target and in the Dockerfile, and has to change in all three together. Dependabot ignores Node majors for the Dockerfile for that reason.
+- The base image is pinned by digest, so a new build of it arrives only through a pull request.

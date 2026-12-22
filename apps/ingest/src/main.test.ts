@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process"
+import { once } from "node:events"
+import { connect } from "node:net"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
@@ -60,6 +62,34 @@ describe("main", () => {
 
     expect(await service.exited).toBe(0)
     clearTimeout(timer)
+  }, 30_000)
+
+  it("gives up on a request that keeps shutdown waiting", async () => {
+    const port = await freePort()
+    const service = startEntry("src/main.ts", {
+      env: { HOST: "127.0.0.1", LOG_LEVEL: "trace", PORT: port },
+    })
+
+    await service.waitForLine(started)
+
+    const socket = connect(Number(port), "127.0.0.1")
+
+    socket.on("error", () => {})
+    // The interim response shows that the service is waiting for the body.
+    socket.write(
+      "POST /x HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 100\r\nExpect: 100-continue\r\n\r\n",
+    )
+    await once(socket, "data")
+
+    const timer = setTimeout(() => service.child.kill("SIGKILL"), 15_000)
+
+    service.child.kill("SIGTERM")
+
+    expect(await service.exited).toBe(1)
+    expect(service.output()).toContain("ingest: shutdown timed out\n")
+
+    clearTimeout(timer)
+    socket.destroy()
   }, 30_000)
 
   it("exits at once on a second signal of the other kind", async () => {

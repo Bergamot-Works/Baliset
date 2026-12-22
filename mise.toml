@@ -59,7 +59,7 @@ run = "pnpm exec nx run-many -t typecheck"
 description = "Fail on incompatible dependency licenses, in the root and every workspace package"
 run = '''
 set -eu
-failOn="AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-3.0"
+failOn="AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-2.0-only;GPL-2.0-or-later;GPL-3.0;GPL-3.0-only;GPL-3.0-or-later"
 # Passing an empty --excludePackages would silently drop every scoped (@...) package.
 exclude=$(grep -v '^[[:space:]]*$' license-allowlist.txt | paste -sd ';' -)
 # pnpm does not hoist workspace dependencies, so each package has to be checked on its own.

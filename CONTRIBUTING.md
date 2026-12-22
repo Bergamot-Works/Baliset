@@ -47,7 +47,7 @@ Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
 CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull requests and the merge queue. On pull requests it first verifies the DCO sign-offs and the pull request description; then `nx affected` for lint, format, typecheck and test, then root-file formatting and the license check (`mise run check:affected`). Dependabot pull requests skip the sign-off and description checks. The workflow has read-only `contents` permission. `main` is protected by the "Protect Main" ruleset, which lists `check` as a required status check (source: GitHub Actions) and uses a squash-only merge queue.
 
-Pull requests get `area:*` labels from the paths they touch (`.github/labeler.yml`). Dependabot opens weekly update pull requests (npm grouped by minor and patch, GitHub Actions, the compose images in `deploy/compose`); TypeScript stays on `~6.0` per ADR-0004. A maintainer reviews and merges them, and `check` still has to pass. Secret scanning with push protection and CodeQL are enabled on the repository.
+Pull requests get `area:*` labels from the paths they touch (`.github/labeler.yml`). Dependabot opens weekly update pull requests (npm grouped by minor and patch, GitHub Actions, the compose images in `deploy/compose`, the ingest base image); TypeScript stays on `~6.0` per ADR-0004. A maintainer reviews and merges them, and `check` still has to pass. Secret scanning with push protection and CodeQL are enabled on the repository.
 
 Nx Cloud is optional. Builds, tests and CI work without it; never required of contributors.
 Cache only build/test artifacts there (no event data, no secrets).

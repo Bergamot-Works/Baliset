@@ -5,6 +5,9 @@ import type { Config } from "./config"
 import { buildApp } from "./app"
 import { loadConfig } from "./config"
 
+// Below the 10 seconds Docker waits before it kills the container.
+const SHUTDOWN_TIMEOUT_MS = 8_000
+
 async function main() {
   let config: Config
 
@@ -33,6 +36,12 @@ async function main() {
   let stopping = false
 
   function close() {
+    // Node stops enforcing the request timeout once the server is closing.
+    setTimeout(() => {
+      process.stderr.write("ingest: shutdown timed out\n")
+      process.exit(1)
+    }, SHUTDOWN_TIMEOUT_MS).unref()
+
     app.close().catch(() => {
       process.stderr.write("ingest: failed to shut down cleanly\n")
       process.exitCode = 1
