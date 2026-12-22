@@ -1,4 +1,5 @@
 import { once } from "node:events"
+import type { ServerResponse } from "node:http"
 import type { AddressInfo, Socket } from "node:net"
 import { createServer } from "node:net"
 
@@ -20,7 +21,7 @@ import {
 import { buildApp } from "./app"
 import { loadConfig } from "./config"
 import { createReadiness, type StoreCheck } from "./readiness"
-import { UNREACHABLE_STORES } from "./test-utils"
+import { stubClickHouse, UNREACHABLE_STORES } from "./test-utils"
 
 const notReady = { status: "unavailable" }
 
@@ -179,6 +180,49 @@ describe("GET /ready without reachable stores", () => {
   }, 15_000)
 })
 
+describe.skipIf(!process.env["DATABASE_URL"])("GET /ready under load", () => {
+  it("answers 200 while every insert connection is busy", async () => {
+    const postgres = await withTempPostgres()
+    const held: ServerResponse[] = []
+    const clickhouse = await stubClickHouse((_request, response) => {
+      held.push(response)
+    })
+    const app = buildApp(
+      loadConfig({
+        CLICKHOUSE_URL: clickhouse.url,
+        DATABASE_URL: postgres.url,
+        LOG_LEVEL: "silent",
+      }),
+    )
+
+    try {
+      const { key } = await createApiKey(postgres.db, {
+        project: "shop",
+        environment: "production",
+        name: "test",
+      })
+      const batches = Promise.all(
+        Array.from({ length: 100 }, () => batch(app, key)),
+      )
+
+      await vi.waitFor(() => expect(held).toHaveLength(100), 4_000)
+
+      const response = await ready(app)
+
+      for (const insert of held) insert.end()
+
+      expect(response.statusCode).toBe(200)
+      expect((await batches).map(({ statusCode }) => statusCode)).toEqual(
+        Array.from({ length: 100 }, () => 200),
+      )
+    } finally {
+      await app.close()
+      clickhouse.close()
+      await postgres.dispose()
+    }
+  }, 60_000)
+})
+
 const hasStores = process.env["DATABASE_URL"] && process.env["CLICKHOUSE_URL"]
 
 describe.skipIf(!hasStores)("readiness with real stores", () => {
@@ -242,7 +286,7 @@ describe.skipIf(!hasStores)("readiness with real stores", () => {
     expect(refused.headers["retry-after"]).toBeDefined()
     expect(await tables()).toEqual([])
 
-    // The next request sees the migrations that have been applied since.
+    // One migrated store is not enough: ClickHouse still has nothing.
     await migrateToLatest(postgres.db)
     expect((await ready(service)).statusCode).toBe(503)
   }, 60_000)

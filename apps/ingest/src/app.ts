@@ -35,12 +35,12 @@ const POSTGRES_TIMEOUT_MS = 2_000
 const CLICKHOUSE_CONNECTIONS = 100
 
 // The client's own message can quote the URL.
-function connectClickHouse(url: string) {
+function connectClickHouse(url: string, maxOpenConnections: number) {
   try {
     return createClickHouse(url, {
       // Its log lines would quote event data.
       logging: false,
-      maxOpenConnections: CLICKHOUSE_CONNECTIONS,
+      maxOpenConnections,
     })
   } catch {
     throw new Error(
@@ -97,7 +97,13 @@ export function buildApp(
   app.get("/health", async () => ({ status: "ok" }))
 
   // Neither connects before the first batch or readiness check.
-  const clickhouse = connectClickHouse(config.clickhouseUrl)
+  const clickhouse = connectClickHouse(
+    config.clickhouseUrl,
+    CLICKHOUSE_CONNECTIONS,
+  )
+  // Readiness has its own, so that it does not wait behind the inserts. One is
+  // enough, as only one check runs at a time.
+  const readinessClickhouse = connectClickHouse(config.clickhouseUrl, 1)
   const db = createDb(config.databaseUrl, {
     connectTimeoutMs: POSTGRES_TIMEOUT_MS,
     onIdleError: (error) =>
@@ -107,13 +113,17 @@ export function buildApp(
 
   // Runs once the server has answered its last request.
   app.addHook("onClose", async () => {
-    await Promise.all([clickhouse.close(), db.destroy()])
+    await Promise.all([
+      clickhouse.close(),
+      readinessClickhouse.close(),
+      db.destroy(),
+    ])
   })
 
   const readiness = createReadiness(
     {
       clickhouse: (abort_signal) =>
-        clickHouseMigrated(clickhouse, { abort_signal }),
+        clickHouseMigrated(readinessClickhouse, { abort_signal }),
       postgres: () => postgresMigrated(db),
     },
     app.log,
