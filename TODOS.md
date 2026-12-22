@@ -25,3 +25,29 @@
 **Effort:** M
 **Priority:** P3
 **Depends on:** A machine that is not shared with other workloads.
+
+## Ingest
+
+### Decide how identity links are trusted
+
+**What:** Decide whether identity links are scoped per environment or taken only from trusted sources, and define what two events with the same id and different anonymous ids mean.
+
+**Why:** `identity_links` has no environment, so a development or staging key can change production identity. Events that collapse under `FINAL` can still leave two different links behind.
+
+**Context:** ADR-0003 accepts client-asserted links limited to ids the attacker controls, not this crossing. See `packages/clickhouse/sql/0003_identity_links_mv.sql`. Settle this before a browser SDK ships.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** The batch ingest endpoint (#23).
+
+### Create API keys without a repository checkout
+
+**What:** A way to create, list and revoke keys using only the ingest image or a management API.
+
+**Why:** The key tasks run through `mise`, so someone running only the container image cannot create a key.
+
+**Context:** `apps/ingest/Dockerfile` ships the bundle only. A management API is the likelier long-term home.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** The batch ingest endpoint (#23).
