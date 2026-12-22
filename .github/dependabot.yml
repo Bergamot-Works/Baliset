@@ -24,3 +24,11 @@ updates:
     directory: /deploy/compose
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /apps/ingest
+    schedule:
+      interval: weekly
+    ignore:
+      # A new Node major is a deliberate upgrade: mise.toml and the build target move with it.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]

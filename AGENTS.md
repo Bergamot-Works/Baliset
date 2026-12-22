@@ -40,7 +40,7 @@ Work is tracked in GitHub issues; follow epic and milestone order.
 - test: `mise run test` (Vitest)
 - lint: `mise run lint` · format: `mise run format` · types: `mise run typecheck`
 - all checks: `mise run check` · licenses: `mise run license`
-- dev / migrate: not yet scaffolded
+- dev: `mise run dev:ingest` (ingest only; no dev task for the API and web yet) · migrate: `mise run db:migrate`
 
 ## Scripts
 

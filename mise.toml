@@ -18,7 +18,11 @@ run = "pnpm install --frozen-lockfile"
 
 [tasks.clean]
 description = "Remove build output and Nx cache"
-run = "rm -rf .nx dist coverage && pnpm exec nx reset"
+run = "rm -rf .nx dist apps/*/dist coverage && pnpm exec nx reset"
+
+[tasks.build]
+description = "Build every project that has a build target"
+run = "pnpm exec nx run-many -t build"
 
 [tasks.test]
 description = "Unit tests, all projects"
@@ -52,20 +56,32 @@ description = "Typecheck all projects"
 run = "pnpm exec nx run-many -t typecheck"
 
 [tasks.license]
-description = "Fail on incompatible dependency licenses"
-run = "pnpm exec license-checker-rseidelsohn --summary --excludePrivatePackages --failOn \"AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-3.0\" --excludePackages \"$(paste -sd ';' license-allowlist.txt)\""
+description = "Fail on incompatible dependency licenses, in the root and every workspace package"
+run = '''
+set -eu
+failOn="AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;SSPL-1.0;BUSL-1.1;Elastic-2.0;Commons-Clause;GPL-2.0;GPL-2.0-only;GPL-2.0-or-later;GPL-3.0;GPL-3.0-only;GPL-3.0-or-later"
+# Passing an empty --excludePackages would silently drop every scoped (@...) package.
+exclude=$(grep -v '^[[:space:]]*$' license-allowlist.txt | paste -sd ';' -)
+# pnpm does not hoist workspace dependencies, so each package has to be checked on its own.
+dirs=$(pnpm -r ls --depth -1 --parseable)
+printf '%s\n' "$dirs" | while IFS= read -r dir; do
+  echo "license: $dir"
+  pnpm exec license-checker-rseidelsohn --start "$dir" --summary --excludePrivatePackages \
+    --failOn "$failOn" ${exclude:+--excludePackages "$exclude"} </dev/null
+done
+'''
 
 [tasks."check:affected"]
 description = "What CI runs: affected projects, root-file formatting, licenses"
 run = [
-  "pnpm exec nx affected -t lint format typecheck test",
+  "pnpm exec nx affected -t lint format typecheck test build",
   "pnpm exec prettier --check \"*.{json,mjs,md,yml}\" .github docs",
   "mise run license",
 ]
 
 [tasks.check]
 description = "Full run of every project"
-depends = ["lint", "format:check", "typecheck", "test", "license"]
+depends = ["lint", "format:check", "typecheck", "test", "build", "license"]
 
 [tasks."pr:check"]
 description = "Fail if the pull request body (PR_BODY) lacks a summary or a linked issue, or has an unticked checkbox (see .github/pull_request_template.md)"
@@ -156,6 +172,10 @@ run = "pnpm exec nx run @baliset/ingest:lint"
 description = "typecheck: ingest"
 run = "pnpm exec nx run @baliset/ingest:typecheck"
 
+[tasks."dev:ingest"]
+description = "Run the ingest service, restarting on changes"
+run = "pnpm exec nx run @baliset/ingest:dev"
+
 [tasks."test:web"]
 description = "test: web"
 run = "pnpm exec nx run @baliset/web:test"
@@ -206,15 +226,32 @@ run = "docker compose -f deploy/compose/dev.yml up -d --wait"
 
 [tasks."db:down"]
 description = "Stop the local databases (data kept)"
-run = "docker compose -f deploy/compose/dev.yml down"
+run = "docker compose -f deploy/compose/dev.yml --profile ingest down"
 
 [tasks."db:reset"]
 description = "Delete all local database data, then start fresh and migrate"
 run = [
-  "docker compose -f deploy/compose/dev.yml down -v",
+  "docker compose -f deploy/compose/dev.yml --profile ingest down -v",
   "mise run db:up",
   "mise run db:migrate",
 ]
+
+[tasks."ingest:up"]
+description = "Build the ingest image, start it, wait until healthy and check /health from the host"
+run = [
+  "docker compose -f deploy/compose/dev.yml --profile ingest up --build --wait ingest",
+  # --wait also accepts a container that has no health check at all.
+  "docker compose -f deploy/compose/dev.yml --profile ingest ps ingest --format json | grep -q '\"Health\":\"healthy\"'",
+  "curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3001/health",
+]
+
+[tasks."ingest:down"]
+description = "Stop and remove the ingest container (databases keep running)"
+run = "docker compose -f deploy/compose/dev.yml --profile ingest rm -sf ingest"
+
+[tasks."ingest:logs"]
+description = "Print the ingest container's logs"
+run = "docker compose -f deploy/compose/dev.yml --profile ingest logs --no-color ingest"
 
 [tasks."db:migrate"]
 description = "Run migrations for Postgres and ClickHouse"

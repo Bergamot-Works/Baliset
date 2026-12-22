@@ -12,6 +12,16 @@
     "default": ["{projectRoot}/**/*", "sharedGlobals"]
   },
   "targetDefaults": {
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "tsx build.ts",
+        "cwd": "{projectRoot}"
+      },
+      "inputs": ["default", "^default"],
+      "outputs": ["{projectRoot}/dist"]
+    },
     "lint": {
       "executor": "nx:run-commands",
       "cache": true,

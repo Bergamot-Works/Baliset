@@ -1,4 +1,5 @@
-# Local development databases. Credentials are for local use only.
+# Local development databases, and the ingest service under the `ingest` profile.
+# Credentials are for local use only.
 name: baliset-dev
 
 services:
@@ -39,6 +40,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  ingest:
+    profiles: [ingest]
+    build:
+      context: ../..
+      dockerfile: apps/ingest/Dockerfile
+    ports:
+      - "127.0.0.1:3001:3001"
 
 volumes:
   postgres-data:
