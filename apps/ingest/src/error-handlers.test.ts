@@ -50,7 +50,9 @@ describe("the status of a failed request", () => {
     const reply = { statusCode: 418, code: vi.fn(), send: vi.fn() }
 
     reply.code.mockReturnValue(reply)
-    handleError(new Error(MARKER), { log: { info } } as never, reply as never)
+    const request = { log: { info }, raw: { socket: { destroyed: false } } }
+
+    handleError(new Error(MARKER), request as never, reply as never)
 
     const { err } = info.mock.calls[0]![0] as { err: unknown }
     const { serializers } = loggingOptions("info").logger
@@ -59,8 +61,38 @@ describe("the status of a failed request", () => {
   })
 })
 
+describe("an error after the connection is gone", () => {
+  function handle(statusCode: number) {
+    const log = { error: vi.fn(), info: vi.fn() }
+    const reply = { statusCode: 200, code: vi.fn(), send: vi.fn() }
+
+    reply.code.mockReturnValue(reply)
+    handleError(
+      Object.assign(new Error(MARKER), { statusCode }),
+      { log, raw: { socket: { destroyed: true } } } as never,
+      reply as never,
+    )
+
+    return { log, reply }
+  }
+
+  it("is not logged again, or answered, when the client caused it", () => {
+    const { log, reply } = handle(400)
+
+    expect(log.info).not.toHaveBeenCalled()
+    expect(reply.send).not.toHaveBeenCalled()
+  })
+
+  it("is still logged when the server caused it", () => {
+    expect(handle(500).log.error).toHaveBeenCalled()
+  })
+})
+
 describe("handleClientError", () => {
-  function handle(code: string, state: { destroyed?: boolean } = {}) {
+  function handle(
+    code: string,
+    state: { destroyed?: boolean; writable?: boolean } = {},
+  ) {
     const log = { info: vi.fn() }
     const socket = {
       destroyed: false,
@@ -91,6 +123,14 @@ describe("handleClientError", () => {
       { type: "Error", code: "ERR_HTTP_REQUEST_TIMEOUT", statusCode: 408 },
       "client error",
     )
+  })
+
+  it("closes a socket that cannot be written to", () => {
+    const { log, socket } = handle("HPE_INVALID_METHOD", { writable: false })
+
+    expect(log.info).toHaveBeenCalled()
+    expect(socket.write).not.toHaveBeenCalled()
+    expect(socket.destroy).toHaveBeenCalled()
   })
 
   it.each([

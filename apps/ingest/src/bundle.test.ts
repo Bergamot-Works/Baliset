@@ -1,5 +1,12 @@
 import { once } from "node:events"
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import type { AddressInfo } from "node:net"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -116,7 +123,7 @@ describe("the production bundle", () => {
     const service = run("main", { LOG_LEVEL: "silent", PORT: String(port) })
 
     expect(await service.exited).toBe(1)
-    expect(service.output()).toBe("ingest: failed to listen\n")
+    expect(service.output()).toBe("ingest: failed to listen (EADDRINUSE)\n")
 
     blocker.close()
   }, 30_000)
@@ -185,6 +192,31 @@ describe("the production bundle", () => {
     expect(notices).toContain("James Sumners")
     expect(notices).not.toContain("@baliset/")
     expect(notices).not.toContain("esbuild@")
+  })
+
+  it("leaves the TypeScript source out of the source map", async () => {
+    const map = JSON.parse(
+      await readFile(join(root, "main", "main.mjs.map"), "utf8"),
+    ) as { sourcesContent?: unknown }
+
+    expect(map.sourcesContent).toBeUndefined()
+  })
+
+  it("fails on a bundled package that states no license", async () => {
+    const stub = join(root, "unlicensed", "node_modules", "stub")
+    const entry = join(root, "unlicensed", "entry.js")
+
+    await mkdir(stub, { recursive: true })
+    await writeFile(
+      join(stub, "package.json"),
+      JSON.stringify({ name: "stub", version: "1.0.0", main: "index.js" }),
+    )
+    await writeFile(join(stub, "index.js"), "export default 1\n")
+    await writeFile(entry, 'import stub from "stub"\nconsole.log(stub)\n')
+
+    await expect(
+      bundle({ entry, outdir: join(root, "unlicensed", "out") }),
+    ).rejects.toThrow("stub@1.0.0 states no license")
   })
 
   it("has a notice for every package in the source map", async () => {

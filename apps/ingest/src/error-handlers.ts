@@ -17,6 +17,10 @@ export function handleError(
   reply: FastifyReply,
 ) {
   const statusCode = errorStatus(error, reply.statusCode)
+  // The client aborted or sent a broken body: handleClientError has logged it,
+  // and there is nobody left to answer.
+  if (statusCode < 500 && request.raw.socket.destroyed) return
+
   const level = statusCode >= 500 ? "error" : "info"
 
   const err = new AnsweredError(error, statusCode)

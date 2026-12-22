@@ -28,6 +28,11 @@ async function main() {
   ] as const) {
     process.on(event, (error: unknown) => {
       app.log.fatal({ err: error }, message)
+
+      if (config.logLevel === "silent") {
+        process.stderr.write(`ingest: ${message}\n`)
+      }
+
       process.exit(1)
     })
   }
@@ -63,9 +68,14 @@ async function main() {
 
   try {
     await app.listen({ host: config.host, port: config.port })
-  } catch {
-    // Written directly so that no LOG_LEVEL can hide it.
-    process.stderr.write("ingest: failed to listen\n")
+  } catch (error) {
+    // Written directly so that no LOG_LEVEL can hide it. The code, such as
+    // EADDRINUSE, says why without quoting anything.
+    const { code } = error as NodeJS.ErrnoException
+
+    process.stderr.write(
+      `ingest: failed to listen${code ? ` (${code})` : ""}\n`,
+    )
     process.exitCode = 1
     await app.close()
     return

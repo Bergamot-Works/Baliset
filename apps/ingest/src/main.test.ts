@@ -64,6 +64,38 @@ describe("main", () => {
     clearTimeout(timer)
   }, 30_000)
 
+  it.each([
+    ["uncaught exception", "throw new Error(marker)"],
+    ["unhandled rejection", "Promise.reject(new Error(marker))"],
+  ])(
+    "names an %s on stderr when logging is silent",
+    async (name, fail) => {
+      const service = startEntry("src/main.ts", {
+        env: {
+          HOST: "127.0.0.1",
+          LOG_LEVEL: "silent",
+          PORT: await freePort(),
+        },
+        // Crashes once the service has started to listen.
+        preload: `
+          import { Server } from "node:net"
+          const { listen } = Server.prototype
+          Server.prototype.listen = function (...args) {
+            setTimeout(() => {
+              const marker = ["secret", "marker"].join("-")
+              ${fail}
+            }, 200)
+            return listen.apply(this, args)
+          }
+        `,
+      })
+
+      expect(await service.exited).toBe(1)
+      expect(service.output()).toBe(`ingest: ${name}\n`)
+    },
+    30_000,
+  )
+
   it("gives up on a request that keeps shutdown waiting", async () => {
     const port = await freePort()
     const service = startEntry("src/main.ts", {

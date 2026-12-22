@@ -33,6 +33,8 @@ export async function bundle({
     outfile: join(outdir, "main.mjs"),
     platform: "node",
     sourcemap: true,
+    // Stack frames need the mappings only, not a copy of the source.
+    sourcesContent: false,
     target: "node26",
   })
 
