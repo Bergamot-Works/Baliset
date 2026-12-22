@@ -1,3 +1,5 @@
+import type { FastifyInstance } from "fastify"
+
 import { MAX_EVENT_BYTES } from "@baliset/schema"
 
 import type { Config } from "./config"
@@ -9,17 +11,17 @@ import { loadConfig } from "./config"
 const SHUTDOWN_TIMEOUT_MS = 8_000
 
 async function main() {
+  let app: FastifyInstance
   let config: Config
 
   try {
     config = loadConfig(process.env)
+    app = buildApp(config)
   } catch (error) {
     process.stderr.write(`ingest: ${(error as Error).message}\n`)
     process.exitCode = 1
     return
   }
-
-  const app = buildApp(config)
 
   // By default Node prints the error with its message, which can quote a request.
   for (const [event, message] of [

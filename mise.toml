@@ -174,7 +174,7 @@ run = "pnpm exec nx run @baliset/ingest:typecheck"
 
 [tasks."dev:ingest"]
 description = "Run the ingest service, restarting on changes"
-run = "pnpm exec nx run @baliset/ingest:dev"
+run = "DATABASE_URL=${DATABASE_URL:-postgres://baliset:baliset@127.0.0.1:5432/baliset} CLICKHOUSE_URL=${CLICKHOUSE_URL:-http://baliset:baliset@127.0.0.1:8123/baliset} pnpm exec nx run @baliset/ingest:dev"
 
 [tasks."test:web"]
 description = "test: web"

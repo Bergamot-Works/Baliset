@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-import { freePort, startEntry } from "./test-utils"
+import { freePort, startEntry, UNREACHABLE_STORES } from "./test-utils"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -16,7 +16,7 @@ describe("main", () => {
       ["--import", "tsx", "src/main.ts"],
       {
         cwd: projectRoot,
-        env: { ...process.env, PORT: "secret-marker" },
+        env: { ...process.env, ...UNREACHABLE_STORES, PORT: "secret-marker" },
         encoding: "utf8",
         timeout: 20_000,
       },
@@ -25,6 +25,17 @@ describe("main", () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("PORT")
     expect(result.stdout + result.stderr).not.toContain("secret-marker")
+  }, 30_000)
+
+  it("exits non-zero on ClickHouse options that the client refuses, without echoing them", async () => {
+    const service = startEntry("src/main.ts", {
+      env: { CLICKHOUSE_URL: "http://127.0.0.1:1?secret-marker=1" },
+    })
+
+    expect(await service.exited).toBe(1)
+    expect(service.output()).toBe(
+      "ingest: Invalid configuration: CLICKHOUSE_URL has options that the ClickHouse client refuses\n",
+    )
   }, 30_000)
 
   async function start(preload?: string) {

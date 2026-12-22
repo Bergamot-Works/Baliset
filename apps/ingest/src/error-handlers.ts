@@ -10,8 +10,8 @@ import { AnsweredError, describeError, errorStatus } from "./logging"
 // Connections whose failure handleClientError has already logged.
 const rejected = new WeakSet<Socket>()
 
-function errorBody(statusCode: number) {
-  return { error: STATUS_CODES[statusCode], statusCode }
+function errorBody(statusCode: number, code?: string) {
+  return { error: STATUS_CODES[statusCode], statusCode, ...(code && { code }) }
 }
 
 export function handleError(
@@ -19,7 +19,17 @@ export function handleError(
   request: FastifyRequest,
   reply: FastifyReply,
 ) {
-  const statusCode = errorStatus(error, reply.statusCode)
+  answerError(error, errorStatus(error, reply.statusCode), request, reply)
+}
+
+/** Logs an error and answers it. `code` is a fixed name that clients rely on. */
+export function answerError(
+  error: unknown,
+  statusCode: number,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  code?: string,
+) {
   // A broken or aborted body reaches both handlers. Log it once: the status
   // here was never sent.
   if (statusCode < 500 && rejected.has(request.raw.socket)) return
@@ -29,7 +39,7 @@ export function handleError(
   const err = new AnsweredError(error, statusCode)
 
   request.log[level]({ err, req: request }, "request failed")
-  void reply.code(statusCode).send(errorBody(statusCode))
+  void reply.code(statusCode).send(errorBody(statusCode, code))
 }
 
 export function handleNotFound(request: FastifyRequest, reply: FastifyReply) {

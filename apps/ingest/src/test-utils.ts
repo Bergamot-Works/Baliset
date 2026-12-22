@@ -6,6 +6,12 @@ import { fileURLToPath } from "node:url"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
+/** Stores that refuse every connection. Tests that need real ones say so. */
+export const UNREACHABLE_STORES = {
+  CLICKHOUSE_URL: "http://127.0.0.1:1",
+  DATABASE_URL: "postgres://127.0.0.1:1/baliset",
+}
+
 export interface LogLine {
   [key: string]: unknown
   msg?: string
@@ -56,7 +62,7 @@ export function startNode(
 ) {
   const child = spawn(process.execPath, args, {
     cwd: options.cwd,
-    env: { ...process.env, ...options.env },
+    env: { ...process.env, ...UNREACHABLE_STORES, ...options.env },
   })
   let stdout = ""
   let stderr = ""

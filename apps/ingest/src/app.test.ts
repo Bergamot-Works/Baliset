@@ -6,9 +6,12 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { buildApp } from "./app"
 import { loadConfig } from "./config"
+import { UNREACHABLE_STORES } from "./test-utils"
 
 describe("buildApp", () => {
-  const app = buildApp(loadConfig({ LOG_LEVEL: "silent" }))
+  const app = buildApp(
+    loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" }),
+  )
 
   afterEach(() => app.close())
 
@@ -22,7 +25,7 @@ describe("buildApp", () => {
 })
 
 describe("request timeouts", () => {
-  const config = loadConfig({ LOG_LEVEL: "silent" })
+  const config = loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" })
 
   it("gives a request 30 seconds to arrive", async () => {
     const app = buildApp(config)

@@ -1,7 +1,8 @@
 // Test-only entry: the real app plus routes that fail, on a free port.
 import { buildApp } from "./app"
+import { loadConfig } from "./config"
 
-const app = buildApp({ host: "127.0.0.1", logLevel: "trace", port: 0 })
+const app = buildApp(loadConfig({ ...process.env, LOG_LEVEL: "trace" }))
 
 app.post("/body", async () => ({ ok: true }))
 

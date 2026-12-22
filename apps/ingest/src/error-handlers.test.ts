@@ -7,11 +7,14 @@ import { buildApp } from "./app"
 import { loadConfig } from "./config"
 import { handleClientError, handleError } from "./error-handlers"
 import { loggingOptions } from "./logging"
+import { UNREACHABLE_STORES } from "./test-utils"
 
 const MARKER = "secret-marker"
 
 describe("the status of a failed request", () => {
-  const app = buildApp(loadConfig({ LOG_LEVEL: "silent" }))
+  const app = buildApp(
+    loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" }),
+  )
   const cases = [
     ["error.statusCode", { statusCode: 409, status: 410 }, 418, 409],
     ["error.status", { status: 410 }, 418, 410],

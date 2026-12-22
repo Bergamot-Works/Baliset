@@ -11,15 +11,21 @@ const Env = z.object({
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .default("info"),
+  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  CLICKHOUSE_URL: z.url({ protocol: /^https?$/ }),
 })
 
 const expected: Record<keyof z.input<typeof Env>, string> = {
   HOST: "a non-empty string",
   PORT: "an integer from 1 to 65535",
   LOG_LEVEL: `one of ${Env.shape.LOG_LEVEL.unwrap().options.join(", ")}`,
+  DATABASE_URL: "a postgres:// URL",
+  CLICKHOUSE_URL: "an http:// or https:// URL",
 }
 
 export interface Config {
+  clickhouseUrl: string
+  databaseUrl: string
   host: string
   logLevel: z.output<typeof Env>["LOG_LEVEL"]
   port: number
@@ -42,7 +48,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new Error(`Invalid configuration: ${problems.join("; ")}`)
   }
 
-  const { HOST, LOG_LEVEL, PORT } = result.data
+  const { CLICKHOUSE_URL, DATABASE_URL, HOST, LOG_LEVEL, PORT } = result.data
 
-  return { host: HOST, logLevel: LOG_LEVEL, port: PORT }
+  return {
+    clickhouseUrl: CLICKHOUSE_URL,
+    databaseUrl: DATABASE_URL,
+    host: HOST,
+    logLevel: LOG_LEVEL,
+    port: PORT,
+  }
 }

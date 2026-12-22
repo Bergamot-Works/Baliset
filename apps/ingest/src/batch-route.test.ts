@@ -1,0 +1,747 @@
+import { randomUUID } from "node:crypto"
+import { once } from "node:events"
+import type { AddressInfo } from "node:net"
+import { connect, createServer } from "node:net"
+
+import type { FastifyInstance, InjectOptions } from "fastify"
+import Fastify from "fastify"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import type { EventWriter } from "@baliset/clickhouse"
+import { EventWriteError } from "@baliset/clickhouse"
+import {
+  type TempDatabase as TempClickHouse,
+  withTempDatabase as withTempClickHouse,
+} from "@baliset/clickhouse/testing"
+import { createApiKey, generateApiKey, revokeApiKey } from "@baliset/db"
+import {
+  type TempDatabase as TempPostgres,
+  withTempDatabase as withTempPostgres,
+} from "@baliset/db/testing"
+
+import type { KeyStore } from "./keys"
+
+import { buildApp } from "./app"
+import { batchRoute } from "./batch-route"
+import { loadConfig } from "./config"
+import { startEntry, UNREACHABLE_STORES } from "./test-utils"
+
+const MARKER = "secret-marker"
+const MIB = 1024 * 1024
+const access = {
+  projectId: "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+  environment: "production",
+}
+
+// UUID version 7 with random contents: ADR-0008 dedupes on it.
+const eventId = () => randomUUID().replace(/^(.{14})4/, "$17")
+
+const event = (fields: Record<string, unknown> = {}) => ({
+  event_id: eventId(),
+  event_name: "checkout_started",
+  timestamp: new Date().toISOString(),
+  distinct_id: "user_1",
+  properties: { plan: "pro" },
+  context: { sdk: { name: "curl", version: "0" }, platform: "server" },
+  ...fields,
+})
+
+const post = (
+  key: string | undefined,
+  payload: InjectOptions["payload"],
+  headers: Record<string, string> = {},
+): InjectOptions => ({
+  method: "POST",
+  url: "/v1/batch",
+  headers: {
+    "content-type": "application/json",
+    ...(key !== undefined && { authorization: `Bearer ${key}` }),
+    ...headers,
+  },
+  payload,
+})
+
+const invalidKey = {
+  code: "invalid_key",
+  error: "Unauthorized",
+  statusCode: 401,
+}
+const unavailable = {
+  code: "unavailable",
+  error: "Service Unavailable",
+  statusCode: 503,
+}
+
+describe("POST /v1/batch with stubbed stores", () => {
+  const find = vi.fn<KeyStore["find"]>()
+  const write = vi.fn<EventWriter["write"]>()
+  const key = generateApiKey()
+  let app: FastifyInstance
+
+  beforeAll(async () => {
+    app = Fastify()
+    await app.register(batchRoute, {
+      keys: { find },
+      prefix: "/v1",
+      writer: { write },
+    })
+  })
+  afterAll(() => app.close())
+  beforeEach(() => {
+    find.mockReset().mockResolvedValue(access)
+    write.mockReset().mockResolvedValue([])
+  })
+
+  it("stores the valid events for the project and environment of the key", async () => {
+    const events = [event(), event({ event_name: "" }), event()]
+    const before = Date.now()
+    const response = await app.inject(post(key, { events }))
+
+    expect(find).toHaveBeenCalledWith(key)
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({
+      accepted: 2,
+      rejected: [{ index: 1, code: "invalid_event", field: "event_name" }],
+    })
+    expect(write).toHaveBeenCalledTimes(1)
+
+    const [stored] = write.mock.calls[0]!
+
+    expect(stored).toEqual(
+      [events[0], events[2]].map((sent) => ({
+        ...sent,
+        environment: access.environment,
+        plan_version: null,
+        project_id: access.projectId,
+        received_at: expect.any(String),
+      })),
+    )
+    expect(Date.parse(stored[0]!.received_at)).toBeGreaterThanOrEqual(before)
+  })
+
+  it("lists events that ClickHouse refused at their place in the batch", async () => {
+    write.mockResolvedValue([0, 2])
+
+    const invalid = event({ event_name: "" })
+    const events = [invalid, event(), event(), invalid, event(), invalid]
+    const response = await app.inject(post(key, { events }))
+
+    // The writer saw the events 1, 2 and 4.
+    expect(response.json()).toEqual({
+      accepted: 1,
+      rejected: [
+        { index: 0, code: "invalid_event", field: "event_name" },
+        { index: 1, code: "unstorable_event" },
+        { index: 3, code: "invalid_event", field: "event_name" },
+        { index: 4, code: "unstorable_event" },
+        { index: 5, code: "invalid_event", field: "event_name" },
+      ],
+    })
+  })
+
+  it("answers 503 when the outcome of a write is unknown", async () => {
+    write.mockRejectedValue(
+      new EventWriteError("Event insert timed out", "DEADLINE_EXCEEDED"),
+    )
+
+    const response = await app.inject(post(key, { events: [event()] }))
+
+    expect(response.statusCode).toBe(503)
+    expect(response.headers["retry-after"]).toMatch(/^[1-9]\d*$/)
+    expect(response.json()).toEqual(unavailable)
+  })
+
+  it("answers 500 without a code for a bug", async () => {
+    write.mockResolvedValue(undefined as never)
+
+    const response = await app.inject(post(key, { events: [event()] }))
+
+    expect(response.statusCode).toBe(500)
+    expect(response.json()).toEqual({
+      error: "Internal Server Error",
+      statusCode: 500,
+    })
+  })
+
+  it.each([
+    ["no header", undefined],
+    ["an empty header", ""],
+    ["another scheme", `Basic ${key}`],
+    ["a bare key", key],
+    ["text after the key", `Bearer ${key} x`],
+  ])("answers 401 for %s", async (_name, authorization) => {
+    const response = await app.inject(
+      post(
+        undefined,
+        { events: [event()] },
+        authorization === undefined ? {} : { authorization },
+      ),
+    )
+
+    expect(response.statusCode).toBe(401)
+    expect(response.json()).toEqual(invalidKey)
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it("accepts the scheme in any letter case", async () => {
+    const response = await app.inject(
+      post(
+        undefined,
+        { events: [event()] },
+        { authorization: `bearer ${key}` },
+      ),
+    )
+
+    expect(response.statusCode).toBe(200)
+  })
+
+  it.each([
+    ["broken JSON", '{"events": [', "invalid_json"],
+    ["an empty body", "", "invalid_json"],
+    ["an array", "[]", "invalid_body"],
+    ["null", "null", "invalid_body"],
+    ["no events member", "{}", "invalid_body"],
+    ["events that are no array", '{"events": {}}', "invalid_body"],
+    ["zero events", '{"events": []}', "invalid_body"],
+    ["another member", '{"events": [1], "x": 1}', "invalid_body"],
+    ["a __proto__ member", '{"events": [1], "__proto__": {}}', "invalid_body"],
+    [
+      "a constructor.prototype member",
+      '{"events": [1], "constructor": {"prototype": {}}}',
+      "invalid_body",
+    ],
+  ])("answers 400 for %s", async (_name, payload, code) => {
+    const response = await app.inject(post(key, payload))
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toEqual({
+      code,
+      error: "Bad Request",
+      statusCode: 400,
+    })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("rejects events that are no objects one by one", async () => {
+    const response = await app.inject(
+      post(key, { events: [null, 1, [], event()] }),
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({
+      accepted: 1,
+      rejected: [0, 1, 2].map((index) => ({ index, code: "invalid_event" })),
+    })
+  })
+
+  it("accepts 500 events and answers 413 for 501", async () => {
+    const events = Array.from({ length: 501 }, () => event())
+    const most = await app.inject(post(key, { events: events.slice(1) }))
+
+    expect(most.statusCode).toBe(200)
+    expect(most.json()).toEqual({ accepted: 500, rejected: [] })
+
+    const over = await app.inject(post(key, { events }))
+
+    expect(over.statusCode).toBe(413)
+    expect(over.json()).toEqual({
+      code: "too_many_events",
+      error: "Payload Too Large",
+      statusCode: 413,
+    })
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it("accepts a body of 1 MiB and answers 413 for one byte more", async () => {
+    const body = JSON.stringify({ events: [event()] })
+    const most = await app.inject(post(key, body.padEnd(MIB)))
+    const over = await app.inject(post(key, body.padEnd(MIB + 1)))
+
+    expect(most.statusCode).toBe(200)
+    expect(over.statusCode).toBe(413)
+    expect(over.json()).toEqual({
+      code: "body_too_large",
+      error: "Payload Too Large",
+      statusCode: 413,
+    })
+  })
+
+  it.each([
+    ["text/plain", { "content-type": "text/plain" }],
+    ["another JSON type", { "content-type": "application/problem+json" }],
+    ["a malformed type", { "content-type": "json" }],
+    ["gzip", { "content-encoding": "gzip" }],
+    ["br after identity", { "content-encoding": "identity, br" }],
+  ])("answers 415 for %s", async (_name, headers) => {
+    const response = await app.inject(post(key, { events: [event()] }, headers))
+
+    expect(response.statusCode).toBe(415)
+    expect(response.json()).toEqual({
+      code: "unsupported_media_type",
+      error: "Unsupported Media Type",
+      statusCode: 415,
+    })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["with a body", JSON.stringify({ events: [event()] })],
+    ["without a body", undefined],
+  ])("answers 415 for no content type, %s", async (_name, payload) => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/batch",
+      headers: { authorization: `Bearer ${key}` },
+      ...(payload && { payload }),
+    })
+
+    expect(response.statusCode).toBe(415)
+    expect(response.json()).toMatchObject({ code: "unsupported_media_type" })
+  })
+
+  it.each<Record<string, string>>([
+    { "content-type": "application/json; charset=utf-8" },
+    { "content-type": "Application/JSON" },
+    { "content-encoding": "identity" },
+  ])("accepts %j", async (headers) => {
+    const response = await app.inject(
+      post(key, JSON.stringify({ events: [event()] }), headers),
+    )
+
+    expect(response.statusCode).toBe(200)
+  })
+
+  describe("prototype-poisoning keys", () => {
+    const positions = {
+      event: (raw: string) => ({ raw }),
+      properties: (raw: string) => ({ properties: { raw } }),
+      "nested properties": (raw: string) => ({
+        properties: { a: [{ b: { raw } }] },
+      }),
+      user_properties: (raw: string) => ({ user_properties: { raw } }),
+      groups: (raw: string) => ({ groups: { raw } }),
+      context: (raw: string) => ({ context: { ...event().context, raw } }),
+      sdk: (raw: string) => ({
+        context: { ...event().context, sdk: { name: "a", version: "0", raw } },
+      }),
+      os: (raw: string) => ({
+        context: { ...event().context, os: { name: "a", version: "0", raw } },
+      }),
+    }
+
+    it.each(
+      Object.keys(positions).flatMap((position) =>
+        ['"__proto__":{"x":1}', '"constructor":{"prototype":{"x":1}}'].map(
+          (member) => [position as keyof typeof positions, member] as const,
+        ),
+      ),
+    )("in %s reject only that event: %s", async (position, member) => {
+      const poisoned = JSON.stringify({
+        events: [event(), event(positions[position]("RAW")), event()],
+      }).replace('"raw":"RAW"', member)
+
+      expect(poisoned).toContain(member)
+
+      const response = await app.inject(post(key, poisoned))
+
+      expect(response.statusCode).toBe(200)
+      expect(response.json()).toMatchObject({
+        accepted: 2,
+        rejected: [{ index: 1, code: "invalid_event" }],
+      })
+      expect(({} as { x?: unknown }).x).toBeUndefined()
+    })
+  })
+
+  it("rejects an event nested as deeply as a body can be", async () => {
+    const depth = 500_000
+    const nested = JSON.stringify({
+      events: [event({ properties: { a: 0 } })],
+    }).replace('"a":0', `"a":${"[".repeat(depth)}${"]".repeat(depth)}`)
+    const response = await app.inject(post(key, nested))
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({
+      accepted: 0,
+      rejected: [{ index: 0, code: "invalid_event", field: "properties" }],
+    })
+  })
+
+  describe("CORS", () => {
+    const origin = "https://shop.example"
+
+    it("answers a preflight without a key", async () => {
+      const response = await app.inject({
+        method: "OPTIONS",
+        url: "/v1/batch",
+        headers: {
+          origin,
+          "access-control-request-headers": "authorization,content-type",
+          "access-control-request-method": "POST",
+        },
+      })
+
+      expect(response.statusCode).toBe(204)
+      expect(response.headers).toMatchObject({
+        "access-control-allow-headers": "Authorization, Content-Type",
+        "access-control-allow-methods": "POST",
+        "access-control-allow-origin": "*",
+      })
+      expect(response.headers).not.toHaveProperty(
+        "access-control-allow-credentials",
+      )
+      expect(find).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [200, key, { events: [event()] }, {}],
+      [400, key, "{", {}],
+      [401, undefined, { events: [event()] }, {}],
+      [413, key, " ".repeat(MIB + 1), {}],
+      [415, key, "x", { "content-type": "text/plain" }],
+      [503, key, { events: [event()] }, {}],
+    ])(
+      "lets any origin read a %i answer",
+      async (status, authorization, payload, headers) => {
+        if (status === 503) find.mockRejectedValue(new Error(MARKER))
+
+        const response = await app.inject(
+          post(authorization, payload, { origin, ...headers }),
+        )
+
+        expect(response.statusCode).toBe(status)
+        expect(response.headers).toMatchObject({
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "Retry-After",
+        })
+      },
+    )
+  })
+
+  it("checks the key before it reads the body", async () => {
+    find.mockResolvedValue(undefined)
+
+    // A server of its own: listening on the shared one would outlast this test.
+    const server = Fastify()
+
+    await server.register(batchRoute, {
+      keys: { find },
+      prefix: "/v1",
+      writer: { write },
+    })
+    await server.listen({ host: "127.0.0.1", port: 0 })
+
+    const { port } = server.server.address() as AddressInfo
+    const socket = connect(port, "127.0.0.1")
+
+    // Announces a body, but never sends it.
+    socket.write(
+      `POST /v1/batch HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer ${key}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n`,
+    )
+
+    const [answer] = (await once(socket, "data")) as [Buffer]
+
+    expect(answer.toString()).toMatch(/^HTTP\/1\.1 401 /)
+    socket.destroy()
+    await server.close()
+  })
+})
+
+describe("POST /v1/batch without reachable stores", () => {
+  const app = buildApp(
+    loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" }),
+  )
+
+  afterAll(() => app.close())
+
+  it("answers 401 for a malformed key and 503 for a well-formed one", async () => {
+    const malformed = await app.inject(post("bls_x", { events: [event()] }))
+    const other = await app.inject(
+      post(generateApiKey(), { events: [event()] }),
+    )
+
+    expect(malformed.statusCode).toBe(401)
+    expect(malformed.json()).toEqual(invalidKey)
+    expect(other.statusCode).toBe(503)
+    expect(other.headers["retry-after"]).toMatch(/^[1-9]\d*$/)
+    expect(other.json()).toEqual(unavailable)
+  })
+
+  it("answers 503 after 2 seconds when Postgres accepts but never answers", async () => {
+    const silent = createServer().listen(0, "127.0.0.1")
+
+    await once(silent, "listening")
+
+    const { port } = silent.address() as AddressInfo
+    const waiting = buildApp(
+      loadConfig({
+        ...UNREACHABLE_STORES,
+        DATABASE_URL: `postgres://127.0.0.1:${port}/baliset`,
+        LOG_LEVEL: "silent",
+      }),
+    )
+    const start = performance.now()
+    const response = await waiting.inject(
+      post(generateApiKey(), { events: [event()] }),
+    )
+    const elapsed = performance.now() - start
+
+    expect(response.statusCode).toBe(503)
+    expect(elapsed).toBeGreaterThan(1_900)
+    expect(elapsed).toBeLessThan(4_000)
+
+    await waiting.close()
+    silent.close()
+  }, 10_000)
+
+  it("keeps answering GET /health", async () => {
+    const response = await app.inject({ method: "GET", url: "/health" })
+
+    expect(response.statusCode).toBe(200)
+  })
+
+  it("keeps the prototype-poisoning guard on other routes", async () => {
+    const guarded = buildApp(
+      loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" }),
+    )
+
+    guarded.post("/other", async () => ({ ok: true }))
+
+    const response = await guarded.inject({
+      method: "POST",
+      url: "/other",
+      headers: { "content-type": "application/json" },
+      payload: '{"__proto__":{}}',
+    })
+
+    expect(response.statusCode).toBe(400)
+    await guarded.close()
+  })
+})
+
+const hasStores = process.env["DATABASE_URL"] && process.env["CLICKHOUSE_URL"]
+
+describe.skipIf(!hasStores)("POST /v1/batch with real stores", () => {
+  let postgres: TempPostgres
+  let clickhouse: TempClickHouse
+  let app: FastifyInstance
+  let key: string
+
+  const create = () =>
+    createApiKey(postgres.db, {
+      project: "shop",
+      environment: "production",
+      name: "test",
+    })
+  const build = () =>
+    buildApp(
+      loadConfig({
+        CLICKHOUSE_URL: clickhouse.url,
+        DATABASE_URL: postgres.url,
+        LOG_LEVEL: "silent",
+      }),
+    )
+
+  beforeAll(async () => {
+    ;[postgres, clickhouse] = await Promise.all([
+      withTempPostgres(),
+      withTempClickHouse(),
+    ])
+    ;({ key } = await create())
+    app = build()
+  }, 60_000)
+
+  afterAll(async () => {
+    await app?.close()
+    await postgres?.dispose()
+    await clickhouse?.dispose()
+  })
+
+  it("stores a mixed batch and lists the rejections by index", async () => {
+    const sent = event({ properties: { "a.b": 1, day: "2026-01-01" } })
+    const response = await app.inject(
+      post(key, {
+        events: [
+          event({ timestamp: "2020-01-01T00:00:00.000Z" }),
+          sent,
+          event({ properties: { n: 1e300 } }),
+        ],
+      }),
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({
+      accepted: 1,
+      rejected: [
+        { index: 0, code: "timestamp_out_of_range", field: "timestamp" },
+        { index: 2, code: "unsafe_number", field: "properties" },
+      ],
+    })
+
+    const project = await postgres.db
+      .selectFrom("projects")
+      .select("id")
+      .where("slug", "=", "shop")
+      .executeTakeFirstOrThrow()
+    const rows = await clickhouse.client.query({
+      query:
+        "SELECT project_id, environment, event_id, distinct_id, properties FROM events",
+      format: "JSONEachRow",
+      clickhouse_settings: { json_type_escape_dots_in_keys: 1 },
+    })
+
+    expect(await rows.json()).toEqual([
+      {
+        project_id: project.id,
+        environment: "production",
+        event_id: sent.event_id,
+        distinct_id: "user_1",
+        properties: { "a.b": expect.anything(), day: "2026-01-01" },
+      },
+    ])
+  })
+
+  it("answers the same 401 for an unknown and a revoked key", async () => {
+    const revoked = await create()
+
+    await revokeApiKey(postgres.db, { id: revoked.id })
+
+    for (const refused of [generateApiKey(), revoked.key]) {
+      const response = await app.inject(post(refused, { events: [event()] }))
+
+      expect(response.statusCode).toBe(401)
+      expect(response.json()).toEqual(invalidKey)
+    }
+  })
+
+  it("caches a key, so its revocation is not seen at once", async () => {
+    const other = await create()
+    const body = { events: [event()] }
+
+    expect((await app.inject(post(other.key, body))).statusCode).toBe(200)
+    await revokeApiKey(postgres.db, { id: other.id })
+    expect((await app.inject(post(other.key, body))).statusCode).toBe(200)
+  })
+})
+
+describe.skipIf(!hasStores)("the output of a failed batch", () => {
+  // The service in its own process, so that client libraries that write to the
+  // console are seen too.
+  async function failingBatch(env: Record<string, string>, key: string) {
+    const service = startEntry("src/app.fixture.ts", { env })
+
+    try {
+      const { msg } = await service.waitForLine((line) =>
+        Boolean(line.msg?.startsWith("Server listening at ")),
+      )
+      const seen = service.lines().length
+      const response = await fetch(
+        `${msg!.replace("Server listening at ", "")}/v1/batch?q=${MARKER}`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${key}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            events: [
+              event({
+                distinct_id: MARKER,
+                event_name: MARKER,
+                properties: { [MARKER]: MARKER },
+              }),
+            ],
+          }),
+        },
+      )
+      const text = await response.text()
+
+      await service.waitForLine((line) => line.msg === "request completed")
+      service.child.kill("SIGTERM")
+      await service.exited
+
+      // The first lines name the address that the service listens on.
+      const output = service.output().split("\n").slice(seen).join("\n")
+
+      expect(response.status).toBe(503)
+      expect(JSON.parse(text)).toEqual(unavailable)
+      expect(service.output()).not.toContain(MARKER)
+      expect(service.output()).not.toContain(key)
+      expect(output).not.toMatch(/127\.0\.0\.1|localhost|baliset_test_/)
+
+      return service.lines().find((line) => line.msg === "request failed")
+    } finally {
+      service.child.kill("SIGKILL")
+    }
+  }
+
+  it("holds a code, but no event data or key, when the insert fails", async () => {
+    const postgres = await withTempPostgres()
+    const clickhouse = await withTempClickHouse({ migrate: false })
+
+    try {
+      // The numbers make ClickHouse quote the event in its error message.
+      await clickhouse.client.command({
+        query:
+          "CREATE TABLE events (event_name UInt8, distinct_id UInt8) ENGINE = Memory",
+      })
+
+      const quoted = clickhouse.client.insert({
+        table: "events",
+        values: [{ event_name: MARKER }],
+        format: "JSONEachRow",
+      })
+
+      await expect(quoted).rejects.toThrow(MARKER)
+
+      const { key } = await createApiKey(postgres.db, {
+        project: "shop",
+        environment: "production",
+        name: "test",
+      })
+      const line = await failingBatch(
+        { CLICKHOUSE_URL: clickhouse.url, DATABASE_URL: postgres.url },
+        key,
+      )
+
+      expect(line).toMatchObject({
+        level: 50,
+        err: {
+          type: "EventWriteError",
+          code: expect.any(String),
+          statusCode: 503,
+        },
+        req: { method: "POST", route: "/v1/batch" },
+      })
+    } finally {
+      await postgres.dispose()
+      await clickhouse.dispose()
+    }
+  }, 60_000)
+
+  it("holds a code, but no key, host or credentials, when the lookup fails", async () => {
+    const url = new URL(process.env["DATABASE_URL"]!)
+
+    url.username = MARKER
+    url.password = MARKER
+    url.pathname = `/${MARKER}`
+
+    const line = await failingBatch(
+      { DATABASE_URL: url.toString() },
+      generateApiKey(),
+    )
+
+    expect(line).toMatchObject({
+      level: 50,
+      err: { code: expect.any(String), statusCode: 503 },
+    })
+  }, 60_000)
+})

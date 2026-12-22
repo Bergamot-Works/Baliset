@@ -1,0 +1,173 @@
+import cors from "@fastify/cors"
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify"
+import { z } from "zod"
+
+import type { EventWriter } from "@baliset/clickhouse"
+
+import type { Rejection } from "./check-batch"
+import type { KeyAccess, KeyStore } from "./keys"
+
+import { checkBatch } from "./check-batch"
+import { answerError } from "./error-handlers"
+import { errorStatus } from "./logging"
+
+const MAX_BODY_BYTES = 1024 * 1024
+const MAX_EVENTS = 500
+const RETRY_AFTER_SECONDS = 5
+
+const statusCodes = {
+  body_too_large: 413,
+  invalid_body: 400,
+  invalid_json: 400,
+  invalid_key: 401,
+  too_many_events: 413,
+  unavailable: 503,
+  unsupported_media_type: 415,
+}
+
+type BatchErrorCode = keyof typeof statusCodes
+
+class BatchError extends Error {
+  override name = "BatchError"
+
+  constructor(
+    readonly code: BatchErrorCode,
+    /** `cause` is logged in place of this error. */
+    options?: ErrorOptions,
+  ) {
+    super(code, options)
+  }
+}
+
+// What Fastify itself refuses before the handler runs.
+const fastifyErrorCodes: Record<number, BatchErrorCode> = {
+  400: "invalid_body",
+  413: "body_too_large",
+  415: "unsupported_media_type",
+}
+
+function handleBatchError(
+  error: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
+  if (!(error instanceof BatchError)) {
+    const statusCode = errorStatus(error, reply.statusCode)
+
+    answerError(
+      error,
+      statusCode,
+      request,
+      reply,
+      fastifyErrorCodes[statusCode],
+    )
+    return
+  }
+
+  const { cause = error, code } = error
+
+  if (code === "unavailable") reply.header("retry-after", RETRY_AFTER_SECONDS)
+
+  answerError(cause, statusCodes[code], request, reply, code)
+}
+
+const unavailable = (cause: unknown) => {
+  throw new BatchError("unavailable", { cause })
+}
+
+// The events are checked one by one, so that a bad one is rejected alone.
+const Batch = z.strictObject({ events: z.array(z.unknown()).min(1) })
+
+const ACCESS = "keyAccess"
+
+export interface BatchRouteOptions {
+  keys: KeyStore
+  writer: EventWriter
+}
+
+/** `POST /batch`, with its own body parser, error codes and CORS headers. */
+export async function batchRoute(
+  app: FastifyInstance,
+  { keys, writer }: BatchRouteOptions,
+) {
+  app.setErrorHandler(handleBatchError)
+
+  // Only JSON, and without Fastify's guard against `__proto__` and
+  // `constructor.prototype`, which would refuse the whole batch: checkBatch
+  // rejects just the event. So never merge a body into another object.
+  app.removeAllContentTypeParsers()
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "string" },
+    async (_request: FastifyRequest, body: string): Promise<unknown> => {
+      try {
+        return JSON.parse(body)
+      } catch {
+        // The parser's own message quotes the body.
+        throw new BatchError("invalid_json")
+      }
+    },
+  )
+
+  // Its hook comes before the key check: a preflight request has no key, and
+  // refusals need the headers too.
+  await app.register(cors, {
+    allowedHeaders: ["Authorization", "Content-Type"],
+    exposedHeaders: ["Retry-After"],
+    methods: ["POST"],
+    origin: "*",
+  })
+
+  app.decorateRequest(ACCESS, null)
+
+  // This hook runs before the body is read.
+  app.addHook("onRequest", async (request) => {
+    const { authorization, ...headers } = request.headers
+    const key = /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1]
+    const access = key && (await keys.find(key).catch(unavailable))
+
+    if (!access) throw new BatchError("invalid_key")
+
+    const encoding = headers["content-encoding"] ?? "identity"
+
+    // Fastify refuses other types itself, but not a missing one without a body.
+    if (!headers["content-type"] || encoding.toLowerCase() !== "identity") {
+      throw new BatchError("unsupported_media_type")
+    }
+
+    request.setDecorator<KeyAccess>(ACCESS, access)
+  })
+
+  app.post("/batch", { bodyLimit: MAX_BODY_BYTES }, async (request) => {
+    const body = Batch.safeParse(request.body)
+
+    if (!body.success) throw new BatchError("invalid_body")
+    if (body.data.events.length > MAX_EVENTS) {
+      throw new BatchError("too_many_events")
+    }
+
+    const { events, indexes, rejected } = checkBatch(body.data.events, {
+      ...request.getDecorator<KeyAccess>(ACCESS),
+      receivedAt: new Date(),
+    })
+    const refused = await writer.write(events).catch(unavailable)
+
+    const unstorable = refused.map((position) => indexes[position]!)
+
+    if (unstorable.length > 0) {
+      // checkBatch should have rejected these.
+      request.log.error({ indexes: unstorable }, "ClickHouse refused events")
+    }
+
+    return {
+      accepted: events.length - unstorable.length,
+      rejected: [
+        ...rejected,
+        ...unstorable.map((index): Rejection => ({
+          index,
+          code: "unstorable_event",
+        })),
+      ].sort((a, b) => a.index - b.index),
+    }
+  })
+}
