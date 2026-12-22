@@ -285,6 +285,18 @@ description = "Apply pending Postgres migrations to the local database"
 depends = ["db:up"]
 run = "DATABASE_URL=postgres://baliset:baliset@127.0.0.1:5432/baliset pnpm --filter @baliset/db exec tsx src/cli.ts up"
 
+[tasks."keys:create"]
+description = "Create an ingest API key and print it once (flags after --: --project, --environment, --name, --org)"
+run = "DATABASE_URL=${DATABASE_URL:-postgres://baliset:baliset@127.0.0.1:5432/baliset} pnpm --filter @baliset/db exec tsx src/keys-cli.ts create"
+
+[tasks."keys:list"]
+description = "List the API keys of an organization (after --: --org)"
+run = "DATABASE_URL=${DATABASE_URL:-postgres://baliset:baliset@127.0.0.1:5432/baliset} pnpm --filter @baliset/db exec tsx src/keys-cli.ts list"
+
+[tasks."keys:revoke"]
+description = "Revoke an API key by id (after --: <id>, --org)"
+run = "DATABASE_URL=${DATABASE_URL:-postgres://baliset:baliset@127.0.0.1:5432/baliset} pnpm --filter @baliset/db exec tsx src/keys-cli.ts revoke"
+
 [tasks."db:migrate:status"]
 description = "Show applied and pending Postgres and ClickHouse migrations"
 depends = ["db:up"]

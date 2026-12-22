@@ -1,39 +1,20 @@
-import { randomUUID } from "node:crypto"
-
 import { type Kysely, sql } from "kysely"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { DB } from "./types.generated"
 
-import { createDb } from "./client"
-import { migrateAllDown, migrateToLatest } from "./migrate"
+import {
+  allMigrationsApplied,
+  migrateAllDown,
+  migrateDown,
+  migrateToLatest,
+} from "./migrate"
 import { migrationProvider } from "./migrations"
+import { type TempDatabase, withTempDatabase } from "./testing"
 
 // Runs against a real Postgres. Set DATABASE_URL (mise run db:up provides one).
 // Each suite creates, and drops, its own database so it never touches dev data.
 const adminUrl = process.env["DATABASE_URL"]
-
-async function withTempDatabase() {
-  const name = `baliset_test_${randomUUID().replaceAll("-", "")}`
-  const admin = createDb(adminUrl ?? "")
-  await sql.raw(`create database ${name}`).execute(admin)
-  const url = new URL(adminUrl ?? "")
-  url.pathname = `/${name}`
-  const db = createDb(url.toString())
-  return {
-    db,
-    async dispose() {
-      try {
-        await db.destroy()
-        await sql
-          .raw(`drop database if exists ${name} with (force)`)
-          .execute(admin)
-      } finally {
-        await admin.destroy()
-      }
-    },
-  }
-}
 
 async function tableCount(db: Kysely<DB>): Promise<number> {
   const { rows } = await sql<{ n: string }>`
@@ -44,10 +25,10 @@ async function tableCount(db: Kysely<DB>): Promise<number> {
 }
 
 describe.skipIf(!adminUrl)("migration round trip", () => {
-  let temp: Awaited<ReturnType<typeof withTempDatabase>> | undefined
+  let temp: TempDatabase | undefined
 
   beforeAll(async () => {
-    temp = await withTempDatabase()
+    temp = await withTempDatabase({ migrate: false })
   })
   afterAll(async () => {
     await temp?.dispose()
@@ -70,14 +51,41 @@ describe.skipIf(!adminUrl)("migration round trip", () => {
   })
 })
 
+describe.skipIf(!adminUrl)("allMigrationsApplied", () => {
+  let temp: TempDatabase | undefined
+
+  beforeAll(async () => {
+    temp = await withTempDatabase({ migrate: false })
+  })
+  afterAll(async () => {
+    await temp?.dispose()
+  })
+
+  it("is true only when every migration ran, and creates nothing", async () => {
+    const db = temp?.db
+    if (!db) throw new Error("database not ready")
+    expect(await allMigrationsApplied(db)).toBe(false)
+    const { rows } = await sql`
+      select table_name from information_schema.tables
+      where table_schema = 'public'
+    `.execute(db)
+    expect(rows).toEqual([])
+
+    await migrateToLatest(db)
+    expect(await allMigrationsApplied(db)).toBe(true)
+
+    await migrateDown(db)
+    expect(await allMigrationsApplied(db)).toBe(false)
+  })
+})
+
 describe.skipIf(!adminUrl)("schema invariants", () => {
-  let temp: Awaited<ReturnType<typeof withTempDatabase>> | undefined
+  let temp: TempDatabase | undefined
   let db: Kysely<DB>
 
   beforeAll(async () => {
     temp = await withTempDatabase()
     db = temp.db
-    await migrateToLatest(db)
   })
   afterAll(async () => {
     await temp?.dispose()

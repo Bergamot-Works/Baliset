@@ -3,13 +3,45 @@ import pg from "pg"
 
 import type { DB } from "./types.generated"
 
-export function createDb(connectionString: string): Kysely<DB> {
-  const pool = new pg.Pool({ connectionString, max: 10 })
+export interface DbOptions {
+  /** Longest wait for a connection, new or from the pool. Default: no limit. */
+  connectTimeoutMs?: number
+  /** Longest wait for the answer to one query. Default: no limit. */
+  queryTimeoutMs?: number
+  /** Called when an idle connection fails. The default prints the message, which can name hosts. */
+  onIdleError?: (error: Error) => void
+}
+
+export function createDb(
+  connectionString: string,
+  {
+    connectTimeoutMs,
+    queryTimeoutMs,
+    onIdleError = (error) => {
+      console.error("Postgres idle client error:", error.message)
+    },
+  }: DbOptions = {},
+): Kysely<DB> {
+  const pool = new pg.Pool({
+    connectionString,
+    max: 10,
+    connectionTimeoutMillis: connectTimeoutMs,
+    query_timeout: queryTimeoutMs,
+  })
   // An idle client can fail (restart, failover); without a listener Node exits.
   // The pool discards the client and opens a new one on next use.
-  pool.on("error", (error) => {
-    console.error("Postgres idle client error:", error.message)
-  })
+  pool.on("error", (error) => onIdleError(error))
+  if (queryTimeoutMs) {
+    // pg only stops waiting for a query that timed out: its connection would go
+    // back to the pool still busy and fail the queries after it. Ending the
+    // client here makes the pool drop it. pg has no public "is busy" property.
+    pool.on("release", (_error, client) => {
+      const released = client as unknown as pg.Client & {
+        _activeQuery: unknown
+      }
+      if (released._activeQuery) void released.end()
+    })
+  }
   return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 }
 
