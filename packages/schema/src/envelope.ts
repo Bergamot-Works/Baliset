@@ -6,9 +6,20 @@ const MAX_DEPTH = 5
 
 const id = z.string().min(1).max(200)
 
+// The same shape that common JSON body parsers refuse as prototype poisoning.
+const hasConstructorPrototype = (value: object) => {
+  if (!Object.hasOwn(value, "constructor")) return false
+  const { constructor } = value as { constructor: unknown }
+  return (
+    typeof constructor === "object" &&
+    constructor !== null &&
+    Object.hasOwn(constructor, "prototype")
+  )
+}
+
 // Iterative with early exit, so hostile nesting cannot overflow the stack.
-// Returns the first problem: too many top-level keys, too deep, or a "__proto__" key
-// (zod would drop it silently).
+// Returns the first problem: too many top-level keys, too deep, a "__proto__" key
+// (zod would drop it silently) or "constructor.prototype".
 const scan = (bag: unknown) => {
   const stack: [unknown, number][] = [[bag, 1]]
   for (let item = stack.pop(); item; item = stack.pop()) {
@@ -19,6 +30,8 @@ const scan = (bag: unknown) => {
       return `At most ${MAX_KEYS} keys`
     if (Object.hasOwn(value, "__proto__"))
       return 'Key "__proto__" is not allowed'
+    if (hasConstructorPrototype(value))
+      return 'Key "constructor.prototype" is not allowed'
     for (const child of Object.values(value)) stack.push([child, level + 1])
   }
 }

@@ -96,6 +96,25 @@ describe("EventInput", () => {
     expect(r.error?.issues[0]?.path).toEqual(["groups"])
   })
 
+  it.each([
+    ["properties", '{"constructor":{"prototype":{}}}'],
+    ["user_properties", '{"a":[{"constructor":{"prototype":1}}]}'],
+  ])('rejects "constructor.prototype" in %s', (field, json) => {
+    const r = EventInput.safeParse({ ...valid, [field]: JSON.parse(json) })
+    expect(r.success).toBe(false)
+    expect(r.error?.issues[0]?.path).toEqual([field])
+  })
+
+  it.each([
+    '{"constructor":"Acme"}',
+    '{"constructor":null}',
+    '{"constructor":{"name":"Acme"}}',
+    '{"prototype":"v2"}',
+  ])("accepts %s as properties", (json) => {
+    const properties = JSON.parse(json)
+    expect(EventInput.safeParse({ ...valid, properties }).success).toBe(true)
+  })
+
   it("rejects 200000 top-level property keys before parsing them", () => {
     const properties = Object.fromEntries(
       Array.from({ length: 200_000 }, (_, i) => [`k${i}`, 1]),
