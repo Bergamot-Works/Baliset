@@ -1,4 +1,4 @@
-import { type AddressInfo, createServer, type Socket } from "node:net"
+import { type AddressInfo, connect, createServer, type Socket } from "node:net"
 
 import { sql } from "kysely"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -56,6 +56,55 @@ describe.skipIf(!databaseUrl)("against Postgres", () => {
     const first = await pid()
     await expect(sql`select 1 / 0`.execute(db)).rejects.toThrow(/division/)
     expect(await pid()).toBe(first)
+  })
+
+  it("rejects a query whose connection drops, without crashing the process", async () => {
+    const target = new URL(databaseUrl ?? "")
+    const sockets: Socket[] = []
+    const proxy = createServer((socket) => {
+      const upstream = connect(Number(target.port || 5432), target.hostname)
+      for (const end of [socket, upstream]) end.on("error", () => undefined)
+      socket.pipe(upstream).pipe(socket)
+      sockets.push(socket, upstream)
+    })
+    await new Promise<void>((resolve) =>
+      proxy.listen(0, "127.0.0.1", () => resolve()),
+    )
+    const dropConnections = () => {
+      for (const socket of sockets.splice(0)) socket.destroy()
+    }
+    cleanups.push(async () => {
+      dropConnections()
+      proxy.close()
+    })
+    const uncaught = vi.fn()
+    // Vitest's own listeners would fail the run before the assertion below.
+    const listeners = process.listeners("uncaughtException")
+    process.removeAllListeners("uncaughtException")
+    process.on("uncaughtException", uncaught)
+    cleanups.push(async () => {
+      process.removeListener("uncaughtException", uncaught)
+      for (const listener of listeners) {
+        process.on("uncaughtException", listener)
+      }
+    })
+
+    const viaProxy = new URL(target)
+    viaProxy.hostname = "127.0.0.1"
+    viaProxy.port = String((proxy.address() as AddressInfo).port)
+    const db = open(viaProxy.toString())
+    await sql`select 1`.execute(db)
+    const query = expect(sql`select pg_sleep(2)`.execute(db)).rejects.toThrow(
+      /terminated/i,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    dropConnections()
+    await query
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(uncaught).not.toHaveBeenCalled()
+
+    const { rows } = await sql`select 1 as one`.execute(db)
+    expect(rows).toEqual([{ one: 1 }])
   })
 
   it("reports a lost idle connection to the given handler only", async () => {

@@ -31,6 +31,12 @@ export function createDb(
   // An idle client can fail (restart, failover); without a listener Node exits.
   // The pool discards the client and opens a new one on next use.
   pool.on("error", (error) => onIdleError(error))
+  // The pool listens only while a client is idle. If the connection drops during
+  // a query, the query rejects, but the client's own error event would go
+  // unhandled and end the process.
+  pool.on("connect", (client) => {
+    client.on("error", () => undefined)
+  })
   if (queryTimeoutMs) {
     // pg only stops waiting for a query that timed out: its connection would go
     // back to the pool still busy and fail the queries after it. Ending the
