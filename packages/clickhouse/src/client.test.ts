@@ -73,6 +73,50 @@ describe("createClickHouse options", () => {
     }
   })
 
+  it.each([
+    ["10 by default", undefined, "", 10],
+    ["maxOpenConnections", 15, "", 15],
+    ["max_open_connections in the URL", 15, "?max_open_connections=12", 12],
+  ])(
+    "limits concurrent inserts to %s",
+    async (_name, maxOpenConnections, query, limit) => {
+      let open = 0
+      let most = 0
+      const server = createServer((request, response) => {
+        most = Math.max(most, ++open)
+        request.resume()
+        setTimeout(() => {
+          open--
+          response.end()
+        }, 200)
+      })
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      )
+      const { port } = server.address() as AddressInfo
+      const client = createClickHouse(`http://127.0.0.1:${port}/${query}`, {
+        logging: false,
+        maxOpenConnections,
+      })
+      try {
+        await Promise.all(
+          Array.from({ length: 20 }, () =>
+            client.insert({
+              table: "t",
+              values: [{ a: 1 }],
+              format: "JSONEachRow",
+            }),
+          ),
+        )
+        expect(most).toBe(limit)
+      } finally {
+        await client.close()
+        server.closeAllConnections()
+        server.close()
+      }
+    },
+  )
+
   // The client logs a failed insert with its data at the default level.
   it("prints nothing with logging off, even if the URL sets a level", async () => {
     const spies = (["debug", "error", "info", "log", "warn"] as const).map(

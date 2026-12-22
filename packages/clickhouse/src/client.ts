@@ -9,6 +9,11 @@ export interface ClickHouseOptions {
   /** Longest wait for one request. Default: the client's own, 30 seconds. */
   requestTimeoutMs?: number
   /**
+   * Most requests at once; others wait. `max_open_connections` in the URL
+   * overrides it. Default: the client's own, 10.
+   */
+  maxOpenConnections?: number
+  /**
    * Whether the client may print warnings and errors, which can contain the
    * inserted data and the host. Default: true.
    */
@@ -28,11 +33,16 @@ class SilentLogger implements Logger {
 // http://user:password@host:8123[/database]
 export function createClickHouse(
   url: string,
-  { requestTimeoutMs, logging = true }: ClickHouseOptions = {},
+  {
+    requestTimeoutMs,
+    maxOpenConnections,
+    logging = true,
+  }: ClickHouseOptions = {},
 ): ClickHouseClient {
   return createClient({
     url,
     request_timeout: requestTimeoutMs,
+    max_open_connections: maxOpenConnections,
     ...(!logging && {
       log: { level: ClickHouseLogLevel.OFF, LoggerClass: SilentLogger },
     }),

@@ -21,11 +21,18 @@ const REQUEST_TIMEOUT_MS = 30_000
 // For a connection and for a query each. A key lookup needs both.
 const POSTGRES_TIMEOUT_MS = 2_000
 
+// An insert holds its connection until ClickHouse has written the rows, so this
+// limits the batches stored at once. Others wait, within the insert's deadline.
+const CLICKHOUSE_CONNECTIONS = 100
+
 // The client's own message can quote the URL.
 function connectClickHouse(url: string) {
   try {
-    // Its log lines would quote event data.
-    return createClickHouse(url, { logging: false })
+    return createClickHouse(url, {
+      // Its log lines would quote event data.
+      logging: false,
+      maxOpenConnections: CLICKHOUSE_CONNECTIONS,
+    })
   } catch {
     throw new Error(
       "Invalid configuration: CLICKHOUSE_URL has options that the ClickHouse client refuses",

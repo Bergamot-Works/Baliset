@@ -2,7 +2,7 @@ import cors from "@fastify/cors"
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify"
 import { z } from "zod"
 
-import type { EventWriter } from "@baliset/clickhouse"
+import { EventWriteError, type EventWriter } from "@baliset/clickhouse"
 
 import type { Rejection } from "./check-batch"
 import type { KeyAccess, KeyStore } from "./keys"
@@ -66,6 +66,7 @@ function handleBatchError(
 
   const { cause = error, code } = error
 
+  if (code === "invalid_key") reply.header("www-authenticate", "Bearer")
   if (code === "unavailable") reply.header("retry-after", RETRY_AFTER_SECONDS)
 
   answerError(cause, statusCodes[code], request, reply, code)
@@ -74,6 +75,8 @@ function handleBatchError(
 const unavailable = (cause: unknown) => {
   throw new BatchError("unavailable", { cause })
 }
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true })
 
 // The events are checked one by one, so that a bad one is rejected alone.
 const Batch = z.strictObject({ events: z.array(z.unknown()).min(1) })
@@ -98,10 +101,11 @@ export async function batchRoute(
   app.removeAllContentTypeParsers()
   app.addContentTypeParser(
     "application/json",
-    { parseAs: "string" },
-    async (_request: FastifyRequest, body: string): Promise<unknown> => {
+    { parseAs: "buffer" },
+    async (_request: FastifyRequest, body: Buffer): Promise<unknown> => {
       try {
-        return JSON.parse(body)
+        // Decoded here because Fastify would replace invalid bytes silently.
+        return JSON.parse(UTF8.decode(body))
       } catch {
         // The parser's own message quotes the body.
         throw new BatchError("invalid_json")
@@ -150,7 +154,11 @@ export async function batchRoute(
       ...request.getDecorator<KeyAccess>(ACCESS),
       receivedAt: new Date(),
     })
-    const refused = await writer.write(events).catch(unavailable)
+    const refused = await writer.write(events).catch((error: unknown) => {
+      // Anything else is a bug.
+      if (error instanceof EventWriteError) return unavailable(error)
+      throw error
+    })
 
     const unstorable = refused.map((position) => indexes[position]!)
 

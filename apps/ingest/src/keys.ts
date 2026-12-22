@@ -59,6 +59,17 @@ export function createKeyStore(
 ): KeyStore {
   const found = createCache<KeyAccess>(FOUND)
   const unknown = createCache<true>(UNKNOWN)
+  // Lookups under way, so that requests at the same time share one query.
+  const pending = new Map<string, Promise<KeyAccess | undefined>>()
+
+  async function lookUp(key: string, hash: string, since: number) {
+    const access = await lookup(key)
+
+    if (access) found.set(hash, access, since)
+    else unknown.set(hash, true, since)
+
+    return access
+  }
 
   return {
     async find(key) {
@@ -73,12 +84,14 @@ export function createKeyStore(
       if (remembered) return remembered
       if (unknown.get(hash, since)) return undefined
 
-      const access = await lookup(key)
+      let result = pending.get(hash)
 
-      if (access) found.set(hash, access, since)
-      else unknown.set(hash, true, since)
+      if (!result) {
+        result = lookUp(key, hash, since).finally(() => pending.delete(hash))
+        pending.set(hash, result)
+      }
 
-      return access
+      return result
     },
   }
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
+import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { connect, createServer } from "node:net"
 
@@ -147,6 +148,41 @@ describe("POST /v1/batch with stubbed stores", () => {
     })
   })
 
+  it("logs the places of refused events, and nothing else about them", async () => {
+    const lines: string[] = []
+    const logged = Fastify({
+      logger: { level: "error", stream: { write: (line) => lines.push(line) } },
+    })
+
+    await logged.register(batchRoute, {
+      keys: { find },
+      prefix: "/v1",
+      writer: { write },
+    })
+    write.mockResolvedValue([1])
+    await logged.inject(
+      post(key, {
+        events: [
+          event({ event_name: "" }),
+          event(),
+          event({ distinct_id: MARKER }),
+        ],
+      }),
+    )
+    await logged.close()
+
+    expect(lines).toHaveLength(1)
+    expect(JSON.parse(lines[0]!)).toEqual({
+      hostname: expect.any(String),
+      indexes: [2],
+      level: 50,
+      msg: "ClickHouse refused events",
+      pid: expect.any(Number),
+      reqId: expect.any(String),
+      time: expect.any(Number),
+    })
+  })
+
   it("answers 503 when the outcome of a write is unknown", async () => {
     write.mockRejectedValue(
       new EventWriteError("Event insert timed out", "DEADLINE_EXCEEDED"),
@@ -160,7 +196,7 @@ describe("POST /v1/batch with stubbed stores", () => {
   })
 
   it("answers 500 without a code for a bug", async () => {
-    write.mockResolvedValue(undefined as never)
+    write.mockRejectedValue(new TypeError(MARKER))
 
     const response = await app.inject(post(key, { events: [event()] }))
 
@@ -188,6 +224,7 @@ describe("POST /v1/batch with stubbed stores", () => {
 
     expect(response.statusCode).toBe(401)
     expect(response.json()).toEqual(invalidKey)
+    expect(response.headers["www-authenticate"]).toBe("Bearer")
     expect(find).not.toHaveBeenCalled()
   })
 
@@ -228,6 +265,35 @@ describe("POST /v1/batch with stubbed stores", () => {
       statusCode: 400,
     })
     expect(write).not.toHaveBeenCalled()
+  })
+
+  it("answers 400 for invalid UTF-8", async () => {
+    const [head, tail] = JSON.stringify({
+      events: [event({ distinct_id: "RAW" })],
+    }).split("RAW")
+    const response = await app.inject(
+      post(
+        key,
+        Buffer.concat([
+          Buffer.from(head!),
+          Buffer.from([0xc3, 0x28]),
+          Buffer.from(tail!),
+        ]),
+      ),
+    )
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({ code: "invalid_json" })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("keeps multi-byte characters", async () => {
+    const response = await app.inject(
+      post(key, { events: [event({ distinct_id: "zoë 🎵" })] }),
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(write.mock.calls[0]![0][0]!.distinct_id).toBe("zoë 🎵")
   })
 
   it("rejects events that are no objects one by one", async () => {
@@ -630,6 +696,97 @@ describe.skipIf(!hasStores)("POST /v1/batch with real stores", () => {
     await revokeApiKey(postgres.db, { id: other.id })
     expect((await app.inject(post(other.key, body))).statusCode).toBe(200)
   })
+})
+
+describe.skipIf(!hasStores)("an idle Postgres connection that fails", () => {
+  it("is logged without its message", async () => {
+    const postgres = await withTempPostgres()
+    const service = startEntry("src/app.fixture.ts", {
+      env: { DATABASE_URL: postgres.url },
+    })
+
+    try {
+      try {
+        const { msg } = await service.waitForLine((line) =>
+          Boolean(line.msg?.startsWith("Server listening at ")),
+        )
+        const response = await fetch(
+          `${msg!.replace("Server listening at ", "")}/v1/batch`,
+          {
+            method: "POST",
+            headers: { authorization: `Bearer ${generateApiKey()}` },
+          },
+        )
+
+        // The lookup leaves an idle connection behind.
+        expect(response.status).toBe(401)
+      } finally {
+        // Dropping the database ends the connections to it.
+        await postgres.dispose()
+      }
+
+      const line = await service.waitForLine(
+        (entry) => entry.msg === "idle Postgres connection failed",
+      )
+
+      expect(line).toMatchObject({ level: 40, err: { code: "57P01" } })
+      expect(service.output()).not.toContain("terminating connection")
+    } finally {
+      service.child.kill("SIGKILL")
+      await service.exited
+    }
+  }, 60_000)
+})
+
+describe.skipIf(!hasStores)("inserts at the same time", () => {
+  it("are limited to 100", async () => {
+    const postgres = await withTempPostgres()
+    let open = 0
+    let most = 0
+    // Holds each insert, as ClickHouse does until it has written the rows.
+    const clickhouse = createHttpServer((request, response) => {
+      most = Math.max(most, ++open)
+      request.resume()
+      setTimeout(() => {
+        open--
+        response.end()
+      }, 500)
+    }).listen(0, "127.0.0.1")
+
+    await once(clickhouse, "listening")
+
+    const { port } = clickhouse.address() as AddressInfo
+    const app = buildApp(
+      loadConfig({
+        CLICKHOUSE_URL: `http://127.0.0.1:${port}`,
+        DATABASE_URL: postgres.url,
+        LOG_LEVEL: "silent",
+      }),
+    )
+
+    try {
+      const { key } = await createApiKey(postgres.db, {
+        project: "shop",
+        environment: "production",
+        name: "test",
+      })
+      const responses = await Promise.all(
+        Array.from({ length: 120 }, () =>
+          app.inject(post(key, { events: [event()] })),
+        ),
+      )
+
+      expect(responses.map(({ statusCode }) => statusCode)).toEqual(
+        responses.map(() => 200),
+      )
+      expect(most).toBe(100)
+    } finally {
+      await app.close()
+      clickhouse.closeAllConnections()
+      clickhouse.close()
+      await postgres.dispose()
+    }
+  }, 60_000)
 })
 
 describe.skipIf(!hasStores)("the output of a failed batch", () => {

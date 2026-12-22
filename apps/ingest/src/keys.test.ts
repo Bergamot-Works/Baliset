@@ -106,6 +106,36 @@ describe("createKeyStore", () => {
     },
   )
 
+  it("shares one lookup between concurrent requests for a key", async () => {
+    const keys = createKeyStore(lookup, clock)
+    const key = generateApiKey()
+    const all = await Promise.all([
+      keys.find(key),
+      keys.find(key),
+      keys.find(generateApiKey()),
+    ])
+
+    expect(all).toEqual([access, access, access])
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+
+  it("looks a key up again after a shared lookup failed", async () => {
+    const keys = createKeyStore(lookup, clock)
+    const key = generateApiKey()
+    const outage = new Error("down")
+
+    lookup.mockRejectedValueOnce(outage)
+
+    const results = await Promise.allSettled([keys.find(key), keys.find(key)])
+
+    expect(results).toEqual([
+      { status: "rejected", reason: outage },
+      { status: "rejected", reason: outage },
+    ])
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(await keys.find(key)).toEqual(access)
+  })
+
   it("does not let unknown keys push out found ones", async () => {
     const keys = createKeyStore(lookup, clock)
     const key = generateApiKey()
