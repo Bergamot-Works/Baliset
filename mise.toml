@@ -176,10 +176,6 @@ run = "pnpm exec nx run @baliset/ingest:typecheck"
 description = "Run the ingest service, restarting on changes"
 run = "pnpm exec nx run @baliset/ingest:dev"
 
-[tasks."bench:ingest"]
-description = "Compare Fastify and Hono on one parse-and-validate handler (ADR-0012); takes over a minute, not part of CI"
-run = "pnpm --filter @baliset/ingest exec tsx bench/run.ts"
-
 [tasks."test:web"]
 description = "test: web"
 run = "pnpm exec nx run @baliset/web:test"
