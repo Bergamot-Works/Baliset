@@ -1,8 +1,16 @@
 import type { FastifyInstance } from "fastify"
 import Fastify from "fastify"
 
-import { createClickHouse, createEventWriter } from "@baliset/clickhouse"
-import { createDb, findApiKey } from "@baliset/db"
+import {
+  allMigrationsApplied as clickHouseMigrated,
+  createClickHouse,
+  createEventWriter,
+} from "@baliset/clickhouse"
+import {
+  createDb,
+  findApiKey,
+  allMigrationsApplied as postgresMigrated,
+} from "@baliset/db"
 
 import type { Config } from "./config"
 
@@ -14,6 +22,7 @@ import {
 } from "./error-handlers"
 import { createKeyStore } from "./keys"
 import { loggingOptions } from "./logging"
+import { createReadiness } from "./readiness"
 
 // How long a client has to send a whole request. Fastify's default is no limit.
 const REQUEST_TIMEOUT_MS = 30_000
@@ -74,9 +83,20 @@ export function buildApp(
     )
   })
 
+  // Closing drops the idle connections, but one that is still waiting for its
+  // answer would be kept alive afterwards, until the shutdown timed out.
+  let closing = false
+
+  app.addHook("preClose", async () => {
+    closing = true
+  })
+  app.addHook("onSend", async (_request, reply) => {
+    if (closing) reply.header("connection", "close")
+  })
+
   app.get("/health", async () => ({ status: "ok" }))
 
-  // Neither connects before the first batch.
+  // Neither connects before the first batch or readiness check.
   const clickhouse = connectClickHouse(config.clickhouseUrl)
   const db = createDb(config.databaseUrl, {
     connectTimeoutMs: POSTGRES_TIMEOUT_MS,
@@ -90,9 +110,27 @@ export function buildApp(
     await Promise.all([clickhouse.close(), db.destroy()])
   })
 
+  const readiness = createReadiness(
+    {
+      clickhouse: (abort_signal) =>
+        clickHouseMigrated(clickhouse, { abort_signal }),
+      postgres: () => postgresMigrated(db),
+    },
+    app.log,
+  )
+
+  app.get("/ready", async (_request, reply) => {
+    const ready = await readiness.check()
+
+    reply.code(ready ? 200 : 503)
+
+    return { status: ready ? "ok" : "unavailable" }
+  })
+
   void app.register(batchRoute, {
     keys: createKeyStore((key) => findApiKey(db, key)),
     prefix: "/v1",
+    ready: readiness.passedOnce,
     writer: createEventWriter(clickhouse),
   })
 

@@ -5,7 +5,15 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-import { freePort, startEntry, UNREACHABLE_STORES } from "./test-utils"
+import { createApiKey } from "@baliset/db"
+import { withTempDatabase } from "@baliset/db/testing"
+
+import {
+  freePort,
+  startEntry,
+  stubClickHouse,
+  UNREACHABLE_STORES,
+} from "./test-utils"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -103,6 +111,83 @@ describe("main", () => {
 
       expect(await service.exited).toBe(1)
       expect(service.output()).toBe(`ingest: ${name}\n`)
+    },
+    30_000,
+  )
+
+  it.skipIf(!process.env["DATABASE_URL"])(
+    "answers a batch whose insert is under way, then exits 0",
+    async () => {
+      const postgres = await withTempDatabase()
+      let finishInsert = () => {}
+      let inserting = () => {}
+      const insertStarted = new Promise<void>(
+        (resolve) => (inserting = resolve),
+      )
+      const clickhouse = await stubClickHouse((_request, response) => {
+        finishInsert = () => response.end()
+        inserting()
+      })
+      const port = await freePort()
+      const service = startEntry("src/main.ts", {
+        env: {
+          CLICKHOUSE_URL: clickhouse.url,
+          DATABASE_URL: postgres.url,
+          HOST: "127.0.0.1",
+          LOG_LEVEL: "trace",
+          PORT: port,
+        },
+      })
+
+      try {
+        const { key } = await createApiKey(postgres.db, {
+          project: "shop",
+          environment: "production",
+          name: "test",
+        })
+
+        await service.waitForLine(started)
+
+        const answer = fetch(`http://127.0.0.1:${port}/v1/batch`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${key}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            events: [
+              {
+                event_id: "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+                event_name: "checkout_started",
+                timestamp: new Date().toISOString(),
+                distinct_id: "user_1",
+                properties: {},
+                context: {
+                  sdk: { name: "curl", version: "0" },
+                  platform: "server",
+                },
+              },
+            ],
+          }),
+        })
+
+        await insertStarted
+        service.child.kill("SIGTERM")
+        // Long enough for the service to begin closing.
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        expect(service.child.exitCode).toBeNull()
+        finishInsert()
+
+        const response = await answer
+
+        expect(await response.json()).toEqual({ accepted: 1, rejected: [] })
+        expect(await service.exited).toBe(0)
+        expect(service.output()).not.toContain("shutdown timed out")
+      } finally {
+        service.child.kill("SIGKILL")
+        clickhouse.close()
+        await postgres.dispose()
+      }
     },
     30_000,
   )

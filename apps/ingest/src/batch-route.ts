@@ -85,13 +85,15 @@ const ACCESS = "keyAccess"
 
 export interface BatchRouteOptions {
   keys: KeyStore
+  /** Whether the stores can take events. Until then, every batch gets 503. */
+  ready: () => Promise<boolean>
   writer: EventWriter
 }
 
 /** `POST /batch`, with its own body parser, error codes and CORS headers. */
 export async function batchRoute(
   app: FastifyInstance,
-  { keys, writer }: BatchRouteOptions,
+  { keys, ready, writer }: BatchRouteOptions,
 ) {
   app.setErrorHandler(handleBatchError)
 
@@ -124,7 +126,11 @@ export async function batchRoute(
 
   app.decorateRequest(ACCESS, null)
 
-  // This hook runs before the body is read.
+  // These hooks run before the body is read.
+  app.addHook("onRequest", async () => {
+    if (!(await ready())) throw new BatchError("unavailable")
+  })
+
   app.addHook("onRequest", async (request) => {
     const { authorization, ...headers } = request.headers
     const key = /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1]

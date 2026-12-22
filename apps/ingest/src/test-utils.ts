@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createServer } from "node:net"
 import { fileURLToPath } from "node:url"
+
+import { migrationNames } from "@baliset/clickhouse"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -29,6 +33,44 @@ export async function freePort() {
   await once(server, "close")
 
   return String(port)
+}
+
+/**
+ * A ClickHouse that says it has every migration, and leaves each insert to
+ * `insert`.
+ */
+export async function stubClickHouse(
+  insert: (request: IncomingMessage, response: ServerResponse) => void,
+) {
+  const server = createHttpServer((request, response) => {
+    let body = ""
+
+    request.setEncoding("utf8").on("data", (chunk) => (body += chunk))
+    request.on("end", () => {
+      if (!body.includes("FROM schema_migrations")) {
+        insert(request, response)
+        return
+      }
+
+      response.end(
+        migrationNames()
+          .map((name) => `${JSON.stringify({ name })}\n`)
+          .join(""),
+      )
+    })
+  }).listen(0, "127.0.0.1")
+
+  await once(server, "listening")
+
+  const { port } = server.address() as AddressInfo
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close() {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
 }
 
 /**

@@ -218,6 +218,8 @@ describe("the production bundle", () => {
           CLICKHOUSE_URL: clickhouse.url,
           DATABASE_URL: postgres.url,
         })
+        expect((await fetch(`${base}/ready`)).status).toBe(200)
+
         const response = await fetch(`${base}/v1/batch`, {
           method: "POST",
           headers: {

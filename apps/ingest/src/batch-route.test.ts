@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
-import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { connect, createServer } from "node:net"
+import { connect } from "node:net"
 
 import type { FastifyInstance, InjectOptions } from "fastify"
 import Fastify from "fastify"
+import { sql } from "kysely"
 import {
   afterAll,
   beforeAll,
@@ -33,7 +33,7 @@ import type { KeyStore } from "./keys"
 import { buildApp } from "./app"
 import { batchRoute } from "./batch-route"
 import { loadConfig } from "./config"
-import { startEntry, UNREACHABLE_STORES } from "./test-utils"
+import { startEntry, stubClickHouse, UNREACHABLE_STORES } from "./test-utils"
 
 const MARKER = "secret-marker"
 const MIB = 1024 * 1024
@@ -84,6 +84,7 @@ const unavailable = {
 describe("POST /v1/batch with stubbed stores", () => {
   const find = vi.fn<KeyStore["find"]>()
   const write = vi.fn<EventWriter["write"]>()
+  const ready = vi.fn<() => Promise<boolean>>()
   const key = generateApiKey()
   let app: FastifyInstance
 
@@ -92,6 +93,7 @@ describe("POST /v1/batch with stubbed stores", () => {
     await app.register(batchRoute, {
       keys: { find },
       prefix: "/v1",
+      ready,
       writer: { write },
     })
   })
@@ -99,6 +101,22 @@ describe("POST /v1/batch with stubbed stores", () => {
   beforeEach(() => {
     find.mockReset().mockResolvedValue(access)
     write.mockReset().mockResolvedValue([])
+    ready.mockReset().mockResolvedValue(true)
+  })
+
+  it("answers 503 to every batch while the stores are not ready", async () => {
+    ready.mockResolvedValue(false)
+
+    for (const sent of [key, "bls_x", undefined]) {
+      const response = await app.inject(post(sent, { events: [event()] }))
+
+      expect(response.statusCode).toBe(503)
+      expect(response.headers["retry-after"]).toMatch(/^[1-9]\d*$/)
+      expect(response.json()).toEqual(unavailable)
+    }
+
+    expect(find).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
   })
 
   it("stores the valid events for the project and environment of the key", async () => {
@@ -157,6 +175,7 @@ describe("POST /v1/batch with stubbed stores", () => {
     await logged.register(batchRoute, {
       keys: { find },
       prefix: "/v1",
+      ready,
       writer: { write },
     })
     write.mockResolvedValue([1])
@@ -501,6 +520,7 @@ describe("POST /v1/batch with stubbed stores", () => {
     await server.register(batchRoute, {
       keys: { find },
       prefix: "/v1",
+      ready,
       writer: { write },
     })
     await server.listen({ host: "127.0.0.1", port: 0 })
@@ -528,45 +548,15 @@ describe("POST /v1/batch without reachable stores", () => {
 
   afterAll(() => app.close())
 
-  it("answers 401 for a malformed key and 503 for a well-formed one", async () => {
-    const malformed = await app.inject(post("bls_x", { events: [event()] }))
-    const other = await app.inject(
+  it("answers 503, since the stores never became ready", async () => {
+    const response = await app.inject(
       post(generateApiKey(), { events: [event()] }),
     )
-
-    expect(malformed.statusCode).toBe(401)
-    expect(malformed.json()).toEqual(invalidKey)
-    expect(other.statusCode).toBe(503)
-    expect(other.headers["retry-after"]).toMatch(/^[1-9]\d*$/)
-    expect(other.json()).toEqual(unavailable)
-  })
-
-  it("answers 503 after 2 seconds when Postgres accepts but never answers", async () => {
-    const silent = createServer().listen(0, "127.0.0.1")
-
-    await once(silent, "listening")
-
-    const { port } = silent.address() as AddressInfo
-    const waiting = buildApp(
-      loadConfig({
-        ...UNREACHABLE_STORES,
-        DATABASE_URL: `postgres://127.0.0.1:${port}/baliset`,
-        LOG_LEVEL: "silent",
-      }),
-    )
-    const start = performance.now()
-    const response = await waiting.inject(
-      post(generateApiKey(), { events: [event()] }),
-    )
-    const elapsed = performance.now() - start
 
     expect(response.statusCode).toBe(503)
-    expect(elapsed).toBeGreaterThan(1_900)
-    expect(elapsed).toBeLessThan(4_000)
-
-    await waiting.close()
-    silent.close()
-  }, 10_000)
+    expect(response.headers["retry-after"]).toMatch(/^[1-9]\d*$/)
+    expect(response.json()).toEqual(unavailable)
+  })
 
   it("keeps answering GET /health", async () => {
     const response = await app.inject({ method: "GET", url: "/health" })
@@ -688,6 +678,27 @@ describe.skipIf(!hasStores)("POST /v1/batch with real stores", () => {
     }
   })
 
+  it("answers 503 after 2 seconds when the key lookup does not return", async () => {
+    // Passes the readiness check before the table is locked.
+    await app.inject(post(key, { events: [event()] }))
+
+    await postgres.db.transaction().execute(async (transaction) => {
+      await sql`lock table api_keys in access exclusive mode`.execute(
+        transaction,
+      )
+
+      const start = performance.now()
+      const response = await app.inject(
+        post(generateApiKey(), { events: [event()] }),
+      )
+      const elapsed = performance.now() - start
+
+      expect(response.statusCode).toBe(503)
+      expect(elapsed).toBeGreaterThan(1_900)
+      expect(elapsed).toBeLessThan(4_000)
+    })
+  }, 10_000)
+
   it("caches a key, so its revocation is not seen at once", async () => {
     const other = await create()
     const body = { events: [event()] }
@@ -711,15 +722,11 @@ describe.skipIf(!hasStores)("an idle Postgres connection that fails", () => {
           Boolean(line.msg?.startsWith("Server listening at ")),
         )
         const response = await fetch(
-          `${msg!.replace("Server listening at ", "")}/v1/batch`,
-          {
-            method: "POST",
-            headers: { authorization: `Bearer ${generateApiKey()}` },
-          },
+          `${msg!.replace("Server listening at ", "")}/ready`,
         )
 
-        // The lookup leaves an idle connection behind.
-        expect(response.status).toBe(401)
+        // The check leaves an idle connection behind. ClickHouse is not there.
+        expect(response.status).toBe(503)
       } finally {
         // Dropping the database ends the connections to it.
         await postgres.dispose()
@@ -744,21 +751,16 @@ describe.skipIf(!hasStores)("inserts at the same time", () => {
     let open = 0
     let most = 0
     // Holds each insert, as ClickHouse does until it has written the rows.
-    const clickhouse = createHttpServer((request, response) => {
+    const clickhouse = await stubClickHouse((_request, response) => {
       most = Math.max(most, ++open)
-      request.resume()
       setTimeout(() => {
         open--
         response.end()
       }, 500)
-    }).listen(0, "127.0.0.1")
-
-    await once(clickhouse, "listening")
-
-    const { port } = clickhouse.address() as AddressInfo
+    })
     const app = buildApp(
       loadConfig({
-        CLICKHOUSE_URL: `http://127.0.0.1:${port}`,
+        CLICKHOUSE_URL: clickhouse.url,
         DATABASE_URL: postgres.url,
         LOG_LEVEL: "silent",
       }),
@@ -782,7 +784,6 @@ describe.skipIf(!hasStores)("inserts at the same time", () => {
       expect(most).toBe(100)
     } finally {
       await app.close()
-      clickhouse.closeAllConnections()
       clickhouse.close()
       await postgres.dispose()
     }
@@ -792,36 +793,47 @@ describe.skipIf(!hasStores)("inserts at the same time", () => {
 describe.skipIf(!hasStores)("the output of a failed batch", () => {
   // The service in its own process, so that client libraries that write to the
   // console are seen too.
-  async function failingBatch(env: Record<string, string>, key: string) {
+  async function failingBatch(
+    env: Record<string, string>,
+    key: string,
+    afterReady?: () => Promise<unknown>,
+  ) {
     const service = startEntry("src/app.fixture.ts", { env })
 
     try {
       const { msg } = await service.waitForLine((line) =>
         Boolean(line.msg?.startsWith("Server listening at ")),
       )
+      const base = msg!.replace("Server listening at ", "")
       const seen = service.lines().length
-      const response = await fetch(
-        `${msg!.replace("Server listening at ", "")}/v1/batch?q=${MARKER}`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${key}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            events: [
-              event({
-                distinct_id: MARKER,
-                event_name: MARKER,
-                properties: { [MARKER]: MARKER },
-              }),
-            ],
-          }),
+
+      if (afterReady) {
+        expect((await fetch(`${base}/ready`)).status).toBe(200)
+        await afterReady()
+      }
+
+      const response = await fetch(`${base}/v1/batch?q=${MARKER}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${key}`,
+          "content-type": "application/json",
         },
-      )
+        body: JSON.stringify({
+          events: [
+            event({
+              distinct_id: MARKER,
+              event_name: MARKER,
+              properties: { [MARKER]: MARKER },
+            }),
+          ],
+        }),
+      })
       const text = await response.text()
 
-      await service.waitForLine((line) => line.msg === "request completed")
+      await service.waitForLine(
+        (line) =>
+          line.msg === "request completed" && line.route === "/v1/batch",
+      )
       service.child.kill("SIGTERM")
       await service.exited
 
@@ -842,10 +854,11 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
 
   it("holds a code, but no event data or key, when the insert fails", async () => {
     const postgres = await withTempPostgres()
-    const clickhouse = await withTempClickHouse({ migrate: false })
+    const clickhouse = await withTempClickHouse()
 
     try {
       // The numbers make ClickHouse quote the event in its error message.
+      await clickhouse.client.command({ query: "DROP TABLE events SYNC" })
       await clickhouse.client.command({
         query:
           "CREATE TABLE events (event_name UInt8, distinct_id UInt8) ENGINE = Memory",
@@ -884,7 +897,30 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
     }
   }, 60_000)
 
-  it("holds a code, but no key, host or credentials, when the lookup fails", async () => {
+  it("holds a code, but no event data or key, when the lookup fails", async () => {
+    const [postgres, clickhouse] = await Promise.all([
+      withTempPostgres(),
+      withTempClickHouse(),
+    ])
+
+    try {
+      const line = await failingBatch(
+        { CLICKHOUSE_URL: clickhouse.url, DATABASE_URL: postgres.url },
+        generateApiKey(),
+        () => sql`drop table api_keys cascade`.execute(postgres.db),
+      )
+
+      expect(line).toMatchObject({
+        level: 50,
+        err: { code: "42P01", statusCode: 503 },
+      })
+    } finally {
+      await postgres.dispose()
+      await clickhouse.dispose()
+    }
+  }, 60_000)
+
+  it("holds a code, but no key, host or credentials, when Postgres refuses the service", async () => {
     const url = new URL(process.env["DATABASE_URL"]!)
 
     url.username = MARKER
