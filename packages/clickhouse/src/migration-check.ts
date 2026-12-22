@@ -1,4 +1,4 @@
-import type { ClickHouseClient } from "@clickhouse/client"
+import type { ClickHouseClient, ResultSet } from "@clickhouse/client"
 
 import { migrationsDir, readMigrationFiles } from "./sql-files"
 
@@ -15,9 +15,32 @@ export function migrationNames(): string[] {
 
 const UNKNOWN_TABLE = "60"
 
+// The client drops its abort listener once the response headers are in, so the
+// body needs one of its own.
+async function readNames(
+  result: ResultSet<"JSONEachRow">,
+  signal?: AbortSignal,
+): Promise<Set<string>> {
+  let onAbort = () => {}
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(signal?.reason)
+      result.close()
+    }
+  })
+  signal?.addEventListener("abort", onAbort)
+  try {
+    if (signal?.aborted) onAbort()
+    const rows = await Promise.race([aborted, result.json<{ name: string }>()])
+    return new Set(rows.map((row) => row.name))
+  } finally {
+    signal?.removeEventListener("abort", onAbort)
+  }
+}
+
 /**
  * Whether every migration of this build is applied. Reads only, unlike
- * migrationStatus. Throws when ClickHouse cannot answer.
+ * migrationStatus. Throws when ClickHouse cannot answer, or on an abort.
  */
 export async function allMigrationsApplied(
   client: ClickHouseClient,
@@ -31,8 +54,7 @@ export async function allMigrationsApplied(
       format: "JSONEachRow",
       abort_signal,
     })
-    const rows = await result.json<{ name: string }>()
-    const applied = new Set(rows.map((row) => row.name))
+    const applied = await readNames(result, abort_signal)
     return migrationNames().every((name) => applied.has(name))
   } catch (error) {
     if ((error as { code?: unknown }).code === UNKNOWN_TABLE) return false

@@ -128,6 +128,12 @@ describe("event writer (stubbed client)", () => {
     const { insert, writer } = stub(quoted, quoted)
     const { code } = await failure(writer.write([stored(1), stored(2)]))
     expect(code).toBe("117")
+    for (const call of [1, 2]) {
+      expect(insert.mock.calls[call]?.[0].clickhouse_settings).toMatchObject({
+        async_insert: 0,
+        input_format_parallel_parsing: 0,
+      })
+    }
     // The third insert is the named event alone; ClickHouse stored it.
     expect(insert).toHaveBeenCalledTimes(3)
     expect(insert.mock.calls[2]?.[0].values).toEqual([toRow(stored(1))])
@@ -152,6 +158,20 @@ describe("event writer (stubbed client)", () => {
     expect((await failure(writer.write([stored(1), stored(2)]))).code).toBe(
       "241",
     )
+  })
+
+  it("limits a write to 6 seconds by default", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    try {
+      const { insert, writer } = stub()
+      await writer.write([stored(1)])
+      expect(timeout.mock.calls).toEqual([[6_000]])
+      expect(insert.mock.calls[0]?.[0].abort_signal).toBe(
+        timeout.mock.results[0]?.value,
+      )
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it("throws any other error with its code only", async () => {
@@ -314,7 +334,7 @@ describe.skipIf(!adminUrl)("event writer (ClickHouse)", () => {
     const events = Array.from({ length: 500 }, (_, i) =>
       i === 0 ? stored(0) : refused(i),
     )
-    const writer = createEventWriter(client, { timeoutMs: 500 })
+    const writer = createEventWriter(client, { timeoutMs: 1_500 })
     expect((await failure(writer.write(events))).code).toBe("117")
     expect(await storedIds()).toEqual([])
   }, 20_000)
