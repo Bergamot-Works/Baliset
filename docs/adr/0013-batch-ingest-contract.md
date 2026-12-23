@@ -93,7 +93,7 @@ There is no `sent_at` to correct a skewed client clock. The correction would dif
 
 ### CORS
 
-For `/v1/*`: any origin, method `POST`, request headers `Authorization` and `Content-Type`, no credentials, `Retry-After` exposed. A preflight needs no key and is answered even before the stores are ready. The key, not the origin, decides who may write, and no cookie is involved, so restricting origins would protect nothing. Errors answered by the service carry the CORS headers; HTTP parser errors, request timeouts and the shutdown 503 do not, so a browser sees them as no response.
+For `/v1/*`: any origin, method `POST`, request headers `Authorization` and `Content-Type`, no credentials, `Retry-After` exposed. A preflight needs no key and is answered even before the stores are ready. The key, not the origin, decides who may write, and no cookie is involved, so restricting origins would protect nothing. Errors answered by `POST /v1/batch` carry the CORS headers; 404s, HTTP parser errors, request timeouts and the shutdown 503 do not, so a browser sees them as no response.
 
 `navigator.sendBeacon` cannot be used, as it cannot set `Authorization`. A web SDK uses `fetch` with `keepalive`, whose body browsers cap at 64 KiB, so it must send smaller batches when a page closes.
 
@@ -137,6 +137,7 @@ For `/v1/*`: any origin, method `POST`, request headers `Authorization` and `Con
 - **Identity links are not separated by environment.** `identity_links` (ADR-0008) has no environment, so a development or staging key can assert a link that changes how production events resolve, which goes beyond the limit ADR-0003 accepts for client-asserted links. Two events that collapse under `FINAL` but carry different `anonymous_id`s also leave both links behind. Whether links are scoped per environment or taken only from trusted sources is open, and has to be settled before a browser SDK ships.
 - **A batch with very many refused events can stay unstored.** Each round of the safety net settles one event. If the checks miss a value that many events in one batch share, the rounds may not finish within the deadline: the batch is then answered 503 on every resend and its good events are not stored. It shows as repeated log entries with code 117. An SDK must bound its retries and then drop the batch, reporting it. The fix is a new check for that value. This limit is accepted.
 - SDKs have to implement the table of statuses, send ids beyond 2^53 as strings, and keep `event_id`, `event_name`, `distinct_id` and `timestamp` unchanged across retries.
+- A tracking plan can declare a property name containing `%2E`, which ingest rejects. Plan publication has to refuse such names.
 - A revoked key can keep writing for up to 60 seconds.
 - A bad `Content-Type` or an oversized body is only reported to a request with a valid key.
 - Shutdown gives up after 8 seconds, so a batch that waits longer gets no response and is resent.
