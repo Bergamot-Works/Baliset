@@ -74,7 +74,7 @@ An error is a problem details object (RFC 9457): `{ "title": "<status text>", "s
 - Every 401 has the same body and carries `WWW-Authenticate: Bearer`. The scheme name is accepted in any letter case.
 - `Retry-After` is 5 seconds.
 - A request has 30 seconds to arrive, then gets 408. Requests that the HTTP parser refuses (408, 431 and some 400s) are answered without a `code`.
-- While the service is shutting down, a request that arrives on a connection still open can get a 503 from the HTTP framework itself. It carries no `code`, no CORS headers and no `Retry-After`. It is resent like any other 503.
+- While the service is shutting down, a request that arrives on a connection still open can get a 503 from the HTTP framework itself. It is not a problem details object and carries no `code`, no CORS headers and no `Retry-After`. It is resent like any other 503.
 
 ### Rejected events
 
