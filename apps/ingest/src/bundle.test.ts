@@ -220,11 +220,11 @@ describe("the production bundle", () => {
         })
         expect((await fetch(`${base}/ready`)).status).toBe(200)
 
-        const response = await fetch(`${base}/v1/batch`, {
+        const response = await fetch(`${base}/events`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${key}`,
-            "content-type": "application/json",
+            "content-type": "application/vnd.baliset.v1+json",
           },
           body: JSON.stringify({
             events: [

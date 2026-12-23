@@ -11,6 +11,8 @@ import { checkBatch } from "./check-batch"
 import { answerError } from "./error-handlers"
 import { errorStatus } from "./logging"
 
+// The version of the contract is part of the media type, not of the path.
+const MEDIA_TYPE = "application/vnd.baliset.v1+json"
 const MAX_BODY_BYTES = 1024 * 1024
 const MAX_EVENTS = 500
 const RETRY_AFTER_SECONDS = 5
@@ -54,6 +56,9 @@ function handleBatchError(
   if (!(error instanceof BatchError)) {
     const statusCode = errorStatus(error, reply.statusCode)
 
+    // Fastify refuses an unknown media type itself.
+    if (statusCode === 415) reply.header("accept-post", MEDIA_TYPE)
+
     answerError(
       error,
       statusCode,
@@ -67,6 +72,9 @@ function handleBatchError(
   const { cause = error, code } = error
 
   if (code === "invalid_key") reply.header("www-authenticate", "Bearer")
+  if (code === "unsupported_media_type") {
+    reply.header("accept-post", MEDIA_TYPE)
+  }
   if (code === "unavailable") reply.header("retry-after", RETRY_AFTER_SECONDS)
 
   answerError(cause, statusCodes[code], request, reply, code)
@@ -90,19 +98,19 @@ export interface BatchRouteOptions {
   writer: EventWriter
 }
 
-/** `POST /batch`, with its own body parser, error codes and CORS headers. */
+/** `POST /events`, with its own body parser, error codes and CORS headers. */
 export async function batchRoute(
   app: FastifyInstance,
   { keys, ready, writer }: BatchRouteOptions,
 ) {
   app.setErrorHandler(handleBatchError)
 
-  // Only JSON, and without Fastify's guard against `__proto__` and
+  // Only our media type, and without Fastify's guard against `__proto__` and
   // `constructor.prototype`, which would refuse the whole batch: checkBatch
   // rejects just the event. So never merge a body into another object.
   app.removeAllContentTypeParsers()
   app.addContentTypeParser(
-    "application/json",
+    MEDIA_TYPE,
     { parseAs: "buffer" },
     async (_request: FastifyRequest, body: Buffer): Promise<unknown> => {
       try {
@@ -148,7 +156,13 @@ export async function batchRoute(
     request.setDecorator<KeyAccess>(ACCESS, access)
   })
 
-  app.post("/batch", { bodyLimit: MAX_BODY_BYTES }, async (request) => {
+  const options = {
+    bodyLimit: MAX_BODY_BYTES,
+    // The plugin's prefix is the whole path: no `/events/`.
+    prefixTrailingSlash: "no-slash",
+  } as const
+
+  app.post("/", options, async (request, reply) => {
     const body = Batch.safeParse(request.body)
 
     if (!body.success) throw new BatchError("invalid_body")
@@ -172,6 +186,8 @@ export async function batchRoute(
       // checkBatch should have rejected these.
       request.log.error({ indexes: unstorable }, "ClickHouse refused events")
     }
+
+    reply.type(`${MEDIA_TYPE}; charset=utf-8`)
 
     return {
       accepted: events.length - unstorable.length,

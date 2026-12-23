@@ -10,7 +10,7 @@ SDKs need one way to send events to the ingest service (ADR-0012), and have to k
 
 ### Request
 
-`POST /v1/batch` with `Content-Type: application/json` and `Authorization: Bearer <key>`.
+`POST /events` with `Content-Type: application/vnd.baliset.v1+json` and `Authorization: Bearer <key>`.
 
 ```json
 {
@@ -34,6 +34,14 @@ The body is a strict object, `events` alone, with 1 to 500 events and at most 1 
 
 A request is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the wrapper, the event count. The gate and the key are checked before the body is read.
 
+### Versioning
+
+The path names the resource and carries no version. The version of the contract is part of the media type, which describes the message: `application/vnd.baliset.v1+json`, for the request and for the 200 answer. Parameters and letter case are ignored. Errors are `application/json` and are the same in every version.
+
+- The version is a whole number and changes only for a change that would break an existing client. The server then takes the old and the new media type side by side.
+- There is no default. Plain `application/json`, or a version the server does not know, gets 415 with `Accept-Post` naming what it takes.
+- Ingest is self-hosted, so an SDK can be newer than its server. The request wrapper and the event envelope refuse unknown fields, so a new request field needs a new version, and an SDK that gets 415 can fall back to an older one.
+
 ### Response
 
 ```json
@@ -55,7 +63,7 @@ An error has the body `{ "error": "<status text>", "statusCode": <status>, "code
 | 401            | `invalid_key`                     | Key missing, malformed, unknown or revoked              | Stop and report                                                     |
 | 413            | `body_too_large`                  | Over 1 MiB                                              | Split and resend; drop and report an event that gets 413 on its own |
 | 413            | `too_many_events`                 | Over 500 events                                         | Split and resend                                                    |
-| 415            | `unsupported_media_type`          | Not `application/json`, no content type, or compressed  | Do not retry unchanged                                              |
+| 415            | `unsupported_media_type`          | Unknown media type or version, none, or compressed      | Do not retry unchanged                                              |
 | 503            | `unavailable`, with `Retry-After` | Stores not ready, or Postgres or ClickHouse failing     | Resend the same batch with backoff                                  |
 | 408, other 5xx | none                              | Write outcome unknown; a 500 (a bug) carries no `code`  | Resend the same batch with backoff                                  |
 | no response    |                                   | Write outcome unknown                                   | Resend the same batch with backoff                                  |
@@ -93,7 +101,7 @@ There is no `sent_at` to correct a skewed client clock. The correction would dif
 
 ### CORS
 
-For `/v1/*`: any origin, method `POST`, request headers `Authorization` and `Content-Type`, no credentials, `Retry-After` exposed. A preflight needs no key and is answered even before the stores are ready. The key, not the origin, decides who may write, and no cookie is involved, so restricting origins would protect nothing. Errors answered by `POST /v1/batch` carry the CORS headers; 404s, HTTP parser errors, request timeouts and the shutdown 503 do not, so a browser sees them as no response.
+For `/events`: any origin, method `POST`, request headers `Authorization` and `Content-Type`, no credentials, `Retry-After` exposed. A preflight needs no key and is answered even before the stores are ready. The key, not the origin, decides who may write, and no cookie is involved, so restricting origins would protect nothing. Errors answered by `POST /events` carry the CORS headers; 404s, HTTP parser errors, request timeouts and the shutdown 503 do not, so a browser sees them as no response.
 
 `navigator.sendBeacon` cannot be used, as it cannot set `Authorization`. A web SDK uses `fetch` with `keepalive`, whose body browsers cap at 64 KiB, so it must send smaller batches when a page closes.
 
@@ -121,10 +129,12 @@ For `/v1/*`: any origin, method `POST`, request headers `Authorization` and `Con
 
 `GET /ready` answers 200 only if Postgres and ClickHouse answer and every migration of the running build is applied to both. It only reads, and asks ClickHouse over a connection of its own so that it does not wait behind inserts.
 
-`/v1/batch` answers 503 until such a check has passed once, because events stored before the migrations are complete could miss their identity links. The batch request runs the check itself, so nothing has to probe `/ready` first. The gate comes before the key check: until it has passed, a bad key also gets 503, not 401. Afterwards it stays open; a store that goes down later fails the lookup or the insert.
+`POST /events` answers 503 until such a check has passed once, because events stored before the migrations are complete could miss their identity links. The batch request runs the check itself, so nothing has to probe `/ready` first. The gate comes before the key check: until it has passed, a bad key also gets 503, not 401. Afterwards it stays open; a store that goes down later fails the lookup or the insert.
 
 ## Alternatives
 
+- **The version in the path (`/v1/batch`).** Rejected: the version describes the message, not the resource, and a path per version makes one resource look like several.
+- **A version header of our own.** Rejected: the media type already says what the body is, and HTTP has 415 for one that is not understood.
 - **Reject the whole batch for one bad event.** Rejected: one bad event in an offline queue would block the good ones for ever.
 - **A `sent_at` field to correct client clocks.** Rejected, see Time window.
 - **Clamp timestamps into the window.** Rejected: the clamped value would depend on the time of the attempt, with the same effect on dedupe.

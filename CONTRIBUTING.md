@@ -62,9 +62,9 @@ They use the local database unless `DATABASE_URL` is set. With more than one org
 With `mise run dev:ingest` or `mise run ingest:up` running, and a key in `$KEY` (`KEY=$(mise run keys:create)` sets it):
 
 ```sh
-curl http://127.0.0.1:3001/v1/batch \
+curl http://127.0.0.1:3001/events \
   -H "Authorization: Bearer $KEY" \
-  -H "Content-Type: application/json" \
+  -H "Content-Type: application/vnd.baliset.v1+json" \
   -d '{"events":[{
     "event_id": "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
     "event_name": "checkout_started",

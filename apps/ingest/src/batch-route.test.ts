@@ -61,9 +61,9 @@ const post = (
   headers: Record<string, string> = {},
 ): InjectOptions => ({
   method: "POST",
-  url: "/v1/batch",
+  url: "/events",
   headers: {
-    "content-type": "application/json",
+    "content-type": "application/vnd.baliset.v1+json",
     ...(key !== undefined && { authorization: `Bearer ${key}` }),
     ...headers,
   },
@@ -81,7 +81,7 @@ const unavailable = {
   statusCode: 503,
 }
 
-describe("POST /v1/batch with stubbed stores", () => {
+describe("POST /events with stubbed stores", () => {
   const find = vi.fn<KeyStore["find"]>()
   const write = vi.fn<EventWriter["write"]>()
   const ready = vi.fn<() => Promise<boolean>>()
@@ -92,7 +92,7 @@ describe("POST /v1/batch with stubbed stores", () => {
     app = Fastify()
     await app.register(batchRoute, {
       keys: { find },
-      prefix: "/v1",
+      prefix: "/events",
       ready,
       writer: { write },
     })
@@ -174,7 +174,7 @@ describe("POST /v1/batch with stubbed stores", () => {
 
     await logged.register(batchRoute, {
       keys: { find },
-      prefix: "/v1",
+      prefix: "/events",
       ready,
       writer: { write },
     })
@@ -361,6 +361,8 @@ describe("POST /v1/batch with stubbed stores", () => {
 
   it.each([
     ["text/plain", { "content-type": "text/plain" }],
+    ["unversioned JSON", { "content-type": "application/json" }],
+    ["another version", { "content-type": "application/vnd.baliset.v2+json" }],
     ["another JSON type", { "content-type": "application/problem+json" }],
     ["a malformed type", { "content-type": "json" }],
     ["gzip", { "content-encoding": "gzip" }],
@@ -374,6 +376,9 @@ describe("POST /v1/batch with stubbed stores", () => {
       error: "Unsupported Media Type",
       statusCode: 415,
     })
+    expect(response.headers["accept-post"]).toBe(
+      "application/vnd.baliset.v1+json",
+    )
     expect(write).not.toHaveBeenCalled()
   })
 
@@ -383,7 +388,7 @@ describe("POST /v1/batch with stubbed stores", () => {
   ])("answers 415 for no content type, %s", async (_name, payload) => {
     const response = await app.inject({
       method: "POST",
-      url: "/v1/batch",
+      url: "/events",
       headers: { authorization: `Bearer ${key}` },
       ...(payload && { payload }),
     })
@@ -393,8 +398,8 @@ describe("POST /v1/batch with stubbed stores", () => {
   })
 
   it.each<Record<string, string>>([
-    { "content-type": "application/json; charset=utf-8" },
-    { "content-type": "Application/JSON" },
+    { "content-type": "application/vnd.baliset.v1+json; charset=utf-8" },
+    { "content-type": "Application/VND.Baliset.V1+JSON" },
     { "content-encoding": "identity" },
   ])("accepts %j", async (headers) => {
     const response = await app.inject(
@@ -402,6 +407,9 @@ describe("POST /v1/batch with stubbed stores", () => {
     )
 
     expect(response.statusCode).toBe(200)
+    expect(response.headers["content-type"]).toBe(
+      "application/vnd.baliset.v1+json; charset=utf-8",
+    )
   })
 
   describe("prototype-poisoning keys", () => {
@@ -466,7 +474,7 @@ describe("POST /v1/batch with stubbed stores", () => {
     it("answers a preflight without a key", async () => {
       const response = await app.inject({
         method: "OPTIONS",
-        url: "/v1/batch",
+        url: "/events",
         headers: {
           origin,
           "access-control-request-headers": "authorization,content-type",
@@ -519,7 +527,7 @@ describe("POST /v1/batch with stubbed stores", () => {
 
     await server.register(batchRoute, {
       keys: { find },
-      prefix: "/v1",
+      prefix: "/events",
       ready,
       writer: { write },
     })
@@ -530,7 +538,7 @@ describe("POST /v1/batch with stubbed stores", () => {
 
     // Announces a body, but never sends it.
     socket.write(
-      `POST /v1/batch HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer ${key}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n`,
+      `POST /events HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer ${key}\r\nContent-Type: application/vnd.baliset.v1+json\r\nContent-Length: 100\r\n\r\n`,
     )
 
     const [answer] = (await once(socket, "data")) as [Buffer]
@@ -541,7 +549,7 @@ describe("POST /v1/batch with stubbed stores", () => {
   })
 })
 
-describe("POST /v1/batch without reachable stores", () => {
+describe("POST /events without reachable stores", () => {
   const app = buildApp(
     loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" }),
   )
@@ -585,7 +593,7 @@ describe("POST /v1/batch without reachable stores", () => {
 
 const hasStores = process.env["DATABASE_URL"] && process.env["CLICKHOUSE_URL"]
 
-describe.skipIf(!hasStores)("POST /v1/batch with real stores", () => {
+describe.skipIf(!hasStores)("POST /events with real stores", () => {
   let postgres: TempPostgres
   let clickhouse: TempClickHouse
   let app: FastifyInstance
@@ -812,11 +820,11 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
         await afterReady()
       }
 
-      const response = await fetch(`${base}/v1/batch?q=${MARKER}`, {
+      const response = await fetch(`${base}/events?q=${MARKER}`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${key}`,
-          "content-type": "application/json",
+          "content-type": "application/vnd.baliset.v1+json",
         },
         body: JSON.stringify({
           events: [
@@ -831,8 +839,7 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
       const text = await response.text()
 
       await service.waitForLine(
-        (line) =>
-          line.msg === "request completed" && line.route === "/v1/batch",
+        (line) => line.msg === "request completed" && line.route === "/events",
       )
       service.child.kill("SIGTERM")
       await service.exited
@@ -889,7 +896,7 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
           code: expect.any(String),
           statusCode: 503,
         },
-        req: { method: "POST", route: "/v1/batch" },
+        req: { method: "POST", route: "/events" },
       })
     } finally {
       await postgres.dispose()

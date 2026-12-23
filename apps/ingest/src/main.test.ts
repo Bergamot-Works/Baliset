@@ -148,11 +148,11 @@ describe("main", () => {
 
         await service.waitForLine(started)
 
-        const answer = fetch(`http://127.0.0.1:${port}/v1/batch`, {
+        const answer = fetch(`http://127.0.0.1:${port}/events`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${key}`,
-            "content-type": "application/json",
+            "content-type": "application/vnd.baliset.v1+json",
           },
           body: JSON.stringify({
             events: [

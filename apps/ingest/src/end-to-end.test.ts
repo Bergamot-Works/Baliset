@@ -74,7 +74,7 @@ describe.skipIf(!hasStores)("from a new key to stored events", () => {
 
     const port = await freePort()
 
-    url = `http://127.0.0.1:${port}/v1/batch`
+    url = `http://127.0.0.1:${port}/events`
     service = startEntry("src/main.ts", {
       env: {
         CLICKHOUSE_URL: clickhouse.url,
@@ -99,7 +99,7 @@ describe.skipIf(!hasStores)("from a new key to stored events", () => {
       method: "POST",
       headers: {
         authorization: `Bearer ${key}`,
-        "content-type": "application/json",
+        "content-type": "application/vnd.baliset.v1+json",
       },
       body,
     })

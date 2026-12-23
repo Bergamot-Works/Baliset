@@ -31,8 +31,11 @@ const ready = (app: FastifyInstance) =>
 const batch = (app: FastifyInstance, key: string) =>
   app.inject({
     method: "POST",
-    url: "/v1/batch",
-    headers: { authorization: `Bearer ${key}` },
+    url: "/events",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/vnd.baliset.v1+json",
+    },
     payload: {
       events: [
         {

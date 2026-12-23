@@ -139,7 +139,7 @@ export function buildApp(
 
   void app.register(batchRoute, {
     keys: createKeyStore((key) => findApiKey(db, key)),
-    prefix: "/v1",
+    prefix: "/events",
     ready: readiness.passedOnce,
     writer: createEventWriter(clickhouse),
   })
