@@ -72,13 +72,13 @@ const post = (
 
 const invalidKey = {
   code: "invalid_key",
-  error: "Unauthorized",
-  statusCode: 401,
+  title: "Unauthorized",
+  status: 401,
 }
 const unavailable = {
   code: "unavailable",
-  error: "Service Unavailable",
-  statusCode: 503,
+  title: "Service Unavailable",
+  status: 503,
 }
 
 describe("POST /events with stubbed stores", () => {
@@ -221,8 +221,8 @@ describe("POST /events with stubbed stores", () => {
 
     expect(response.statusCode).toBe(500)
     expect(response.json()).toEqual({
-      error: "Internal Server Error",
-      statusCode: 500,
+      title: "Internal Server Error",
+      status: 500,
     })
   })
 
@@ -280,8 +280,8 @@ describe("POST /events with stubbed stores", () => {
     expect(response.statusCode).toBe(400)
     expect(response.json()).toEqual({
       code,
-      error: "Bad Request",
-      statusCode: 400,
+      title: "Bad Request",
+      status: 400,
     })
     expect(write).not.toHaveBeenCalled()
   })
@@ -339,8 +339,8 @@ describe("POST /events with stubbed stores", () => {
     expect(over.statusCode).toBe(413)
     expect(over.json()).toEqual({
       code: "too_many_events",
-      error: "Payload Too Large",
-      statusCode: 413,
+      title: "Payload Too Large",
+      status: 413,
     })
     expect(write).toHaveBeenCalledTimes(1)
   })
@@ -354,8 +354,8 @@ describe("POST /events with stubbed stores", () => {
     expect(over.statusCode).toBe(413)
     expect(over.json()).toEqual({
       code: "body_too_large",
-      error: "Payload Too Large",
-      statusCode: 413,
+      title: "Payload Too Large",
+      status: 413,
     })
   })
 
@@ -373,8 +373,8 @@ describe("POST /events with stubbed stores", () => {
     expect(response.statusCode).toBe(415)
     expect(response.json()).toEqual({
       code: "unsupported_media_type",
-      error: "Unsupported Media Type",
-      statusCode: 415,
+      title: "Unsupported Media Type",
+      status: 415,
     })
     expect(response.headers["accept-post"]).toBe(
       "application/vnd.baliset.v1+json",
@@ -467,6 +467,38 @@ describe("POST /events with stubbed stores", () => {
       rejected: [{ index: 0, code: "invalid_event", field: "properties" }],
     })
   })
+
+  it.each(["GET", "HEAD", "PUT", "PATCH", "DELETE"] as const)(
+    "answers 405 to %s, whatever the key, body or readiness",
+    async (method) => {
+      ready.mockResolvedValue(false)
+
+      const response = await app.inject({
+        method,
+        url: "/events",
+        headers: { "content-type": "text/plain", origin: "https://a.example" },
+        ...(method !== "GET" && method !== "HEAD" && { payload: MARKER }),
+      })
+
+      expect(response.statusCode).toBe(405)
+      expect(response.headers).toMatchObject({
+        "access-control-allow-origin": "*",
+        allow: "POST",
+      })
+      expect(response.headers["content-type"]).toMatch(
+        /^application\/problem\+json/,
+      )
+      if (method !== "HEAD") {
+        expect(response.json()).toEqual({
+          code: "method_not_allowed",
+          status: 405,
+          title: "Method Not Allowed",
+        })
+      }
+      expect(find).not.toHaveBeenCalled()
+      expect(write).not.toHaveBeenCalled()
+    },
+  )
 
   describe("CORS", () => {
     const origin = "https://shop.example"

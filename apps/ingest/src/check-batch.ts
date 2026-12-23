@@ -1,6 +1,6 @@
 import { EventInput, type StoredEvent } from "@baliset/schema"
 
-export type RejectionCode =
+type RejectionCode =
   | "event_too_large"
   | "invalid_event"
   | "timestamp_out_of_range"
@@ -16,7 +16,7 @@ export interface Rejection {
   field?: string
 }
 
-export interface CheckedBatch {
+interface CheckedBatch {
   events: StoredEvent[]
   /** `indexes[i]` is the position of `events[i]` in the batch. */
   indexes: number[]

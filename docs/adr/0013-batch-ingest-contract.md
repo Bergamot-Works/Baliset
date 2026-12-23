@@ -32,11 +32,13 @@ SDKs need one way to send events to the ingest service (ADR-0012), and have to k
 
 The body is a strict object, `events` alone, with 1 to 500 events and at most 1 MiB (1,048,576 bytes). It has to be valid UTF-8; a leading byte order mark is skipped. Compressed bodies are not accepted (`Content-Encoding` must be absent or `identity`). Events are checked one by one, so a bad event does not reject the others.
 
-A request is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the wrapper, the event count. The gate and the key are checked before the body is read.
+`POST` is the only method: any other gets 405 with `Allow: POST`, without a key, apart from `OPTIONS` for CORS.
+
+A `POST` is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the wrapper, the event count. The gate and the key are checked before the body is read.
 
 ### Versioning
 
-The path names the resource and carries no version. The version of the contract is part of the media type, which describes the message: `application/vnd.baliset.v1+json`, for the request and for the 200 answer. Parameters and letter case are ignored. Errors are `application/json` and are the same in every version.
+The path names the resource and carries no version. The version of the contract is part of the media type, which describes the message: `application/vnd.baliset.v1+json`, for the request and for the 200 answer. Parameters and letter case are ignored. Errors are `application/problem+json` and are the same in every version.
 
 - The version is a whole number and changes only for a change that would break an existing client. The server then takes the old and the new media type side by side.
 - There is no default. Plain `application/json`, or a version the server does not know, gets 415 with `Accept-Post` naming what it takes.
@@ -53,7 +55,7 @@ The path names the resource and carries no version. The version of the contract 
 
 `rejected` is ordered by `index`, the position of the event in the request. `field` is optional and only ever a top-level envelope field of our schema. Client keys and values are never echoed.
 
-An error has the body `{ "error": "<status text>", "statusCode": <status>, "code": "<code>" }`.
+An error is a problem details object (RFC 9457): `{ "title": "<status text>", "status": <status>, "code": "<code>" }`. There is no `type`, which makes it `about:blank`; `code` is our extension, and what clients act on. This holds for every route of the service. `GET /ready` answers a state, not an error, also with a 503.
 
 | Status         | `code`                            | When                                                    | SDK action                                                          |
 | -------------- | --------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -61,6 +63,7 @@ An error has the body `{ "error": "<status text>", "statusCode": <status>, "code
 | 400            | `invalid_json`                    | Not JSON, or not valid UTF-8                            | Do not retry unchanged                                              |
 | 400            | `invalid_body`                    | Wrong wrapper shape, zero events, or an unreadable body | Do not retry unchanged                                              |
 | 401            | `invalid_key`                     | Key missing, malformed, unknown or revoked              | Stop and report                                                     |
+| 405            | `method_not_allowed`              | Not `POST`                                              | Do not retry                                                        |
 | 413            | `body_too_large`                  | Over 1 MiB                                              | Split and resend; drop and report an event that gets 413 on its own |
 | 413            | `too_many_events`                 | Over 500 events                                         | Split and resend                                                    |
 | 415            | `unsupported_media_type`          | Unknown media type or version, none, or compressed      | Do not retry unchanged                                              |

@@ -10,8 +10,12 @@ import { AnsweredError, describeError, errorStatus } from "./logging"
 // Connections whose failure handleClientError has already logged.
 const rejected = new WeakSet<Socket>()
 
-function errorBody(statusCode: number, code?: string) {
-  return { error: STATUS_CODES[statusCode], statusCode, ...(code && { code }) }
+// Errors are problem details (RFC 9457). There is no `type`, which makes it
+// "about:blank": the title is that of the status, and `code` says more.
+const PROBLEM_TYPE = "application/problem+json"
+
+function problem(status: number, code?: string) {
+  return { title: STATUS_CODES[status], status, ...(code && { code }) }
 }
 
 export function handleError(
@@ -39,12 +43,12 @@ export function answerError(
   const err = new AnsweredError(error, statusCode)
 
   request.log[level]({ err, req: request }, "request failed")
-  void reply.code(statusCode).send(errorBody(statusCode, code))
+  void reply.code(statusCode).type(PROBLEM_TYPE).send(problem(statusCode, code))
 }
 
 export function handleNotFound(request: FastifyRequest, reply: FastifyReply) {
   request.log.info({ req: request, statusCode: 404 }, "route not found")
-  void reply.code(404).send(errorBody(404))
+  void reply.code(404).type(PROBLEM_TYPE).send(problem(404))
 }
 
 const clientErrorStatus: Record<string, number> = {
@@ -67,13 +71,13 @@ export function handleClientError(
   log.info(describeError(error, statusCode), "client error")
 
   if (socket.writable) {
-    const body = JSON.stringify(errorBody(statusCode))
+    const body = JSON.stringify(problem(statusCode))
 
     socket.write(
       [
         `HTTP/1.1 ${statusCode} ${STATUS_CODES[statusCode]}`,
         "Connection: close",
-        "Content-Type: application/json",
+        `Content-Type: ${PROBLEM_TYPE}`,
         `Content-Length: ${Buffer.byteLength(body)}`,
         "",
         body,

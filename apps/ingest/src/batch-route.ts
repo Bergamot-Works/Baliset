@@ -22,6 +22,7 @@ const statusCodes = {
   invalid_body: 400,
   invalid_json: 400,
   invalid_key: 401,
+  method_not_allowed: 405,
   too_many_events: 413,
   unavailable: 503,
   unsupported_media_type: 415,
@@ -71,6 +72,7 @@ function handleBatchError(
 
   const { cause = error, code } = error
 
+  if (code === "method_not_allowed") reply.header("allow", "POST")
   if (code === "invalid_key") reply.header("www-authenticate", "Bearer")
   if (code === "unsupported_media_type") {
     reply.header("accept-post", MEDIA_TYPE)
@@ -91,7 +93,7 @@ const Batch = z.strictObject({ events: z.array(z.unknown()).min(1) })
 
 const ACCESS = "keyAccess"
 
-export interface BatchRouteOptions {
+interface BatchRouteOptions {
   keys: KeyStore
   /** Whether the stores can take events. Until then, every batch gets 503. */
   ready: () => Promise<boolean>
@@ -134,12 +136,11 @@ export async function batchRoute(
 
   app.decorateRequest(ACCESS, null)
 
-  // These hooks run before the body is read.
-  app.addHook("onRequest", async () => {
+  async function checkReady() {
     if (!(await ready())) throw new BatchError("unavailable")
-  })
+  }
 
-  app.addHook("onRequest", async (request) => {
+  async function checkAccess(request: FastifyRequest) {
     const { authorization, ...headers } = request.headers
     const key = /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1]
     const access = key && (await keys.find(key).catch(unavailable))
@@ -154,13 +155,26 @@ export async function batchRoute(
     }
 
     request.setDecorator<KeyAccess>(ACCESS, access)
-  })
+  }
 
   const options = {
     bodyLimit: MAX_BODY_BYTES,
+    // These run before the body is read.
+    onRequest: [checkReady, checkAccess],
     // The plugin's prefix is the whole path: no `/events/`.
+    prefixTrailingSlash: "no-slash" as const,
+  }
+
+  // Refused before the body is read too. HEAD comes with GET.
+  app.route({
+    method: ["GET", "PUT", "PATCH", "DELETE"],
+    url: "/",
     prefixTrailingSlash: "no-slash",
-  } as const
+    onRequest: async () => {
+      throw new BatchError("method_not_allowed")
+    },
+    handler: async () => {},
+  })
 
   app.post("/", options, async (request, reply) => {
     const body = Batch.safeParse(request.body)
