@@ -11,7 +11,7 @@
 
 Baliset is a privacy-first behavioral analytics platform in the class of Amplitude, PostHog and Mixpanel. It is built around deliberate instrumentation: events are defined in a tracking plan and sent through typed SDKs, not autocaptured.
 
-> **Status:** early scaffolding. Only the ingest service skeleton runs: it has a health endpoint and does not ingest events yet.
+> **Status:** early scaffolding. Only the ingest service runs: it accepts event batches at `POST /v1/batch` ([contract](docs/adr/0013-batch-ingest-contract.md)) and stores them in ClickHouse. Events are not checked against a tracking plan yet, and there is no UI or SDK to use them with.
 
 ## Principles
 

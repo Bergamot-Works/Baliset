@@ -44,6 +44,42 @@ mise run ingest:logs # print the container's logs
 mise run ingest:down # stop and remove the container (databases keep running)
 ```
 
+The service needs migrated databases: run `mise run db:migrate` first. `GET /health` says that the process is up, `GET /ready` that both stores are migrated and answering.
+
+### API keys
+
+```sh
+mise run keys:create                  # project "default", environment "development"; prints the key once
+mise run keys:create -- --project shop --environment production --name web
+mise run keys:list                    # id, project, environment, name, prefix, revoked
+mise run keys:revoke -- <id>          # takes effect within 60 seconds
+```
+
+They use the local database unless `DATABASE_URL` is set. With more than one organization, add `--org <slug>`.
+
+### Send an event
+
+With `mise run dev:ingest` or `mise run ingest:up` running, and a key in `$KEY` (`KEY=$(mise run keys:create)` sets it):
+
+```sh
+curl http://127.0.0.1:3001/v1/batch \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"events":[{
+    "event_id": "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+    "event_name": "checkout_started",
+    "timestamp": "'"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"'",
+    "distinct_id": "user_1",
+    "properties": {},
+    "context": { "sdk": { "name": "curl", "version": "0" }, "platform": "server" }
+  }]}'
+# {"accepted":1,"rejected":[]}
+```
+
+`event_id` is a UUIDv7 that the client makes up, a new one for every event. The statuses, rejection codes and limits are in [ADR-0013](docs/adr/0013-batch-ingest-contract.md).
+
+## Style and CI
+
 Style: Prettier (no semicolons, 2 spaces, trailing commas), ESLint, Vitest.
 
 CI (`.github/workflows/ci.yml`) runs one required check, `check`, on pull requests and the merge queue. On pull requests it first verifies the DCO sign-offs and the pull request description; then `nx affected` for lint, format, typecheck, test and build, then root-file formatting and the license check (`mise run check:affected`). It also builds the ingest image and fails unless its container reports healthy (`mise run ingest:up`). Dependabot pull requests skip the sign-off and description checks. The workflow has read-only `contents` permission. `main` is protected by the "Protect Main" ruleset, which lists `check` as a required status check (source: GitHub Actions) and uses a squash-only merge queue.

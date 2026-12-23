@@ -20,7 +20,7 @@ Workspace packages are TypeScript source with extensionless imports (`main: ./sr
 
    JSON Schema validation may later be added as a fast check before Zod, never instead of it. It must then set `removeAdditional: false` and `coerceTypes: false`, and handle the schema's draft: the exported schemas declare JSON Schema draft 2020-12, which Fastify's default Ajv instance does not know (see the check below).
 
-   Fastify's default JSON parser also runs before Zod and rejects some bodies with a 400. In `properties`, these are a `__proto__` key, which Zod rejects too, and a `constructor` object with a `prototype` key, which Zod accepts. In the second case the parser is stricter than the schema.
+   Fastify's default JSON parser also runs before Zod and rejects some bodies with a 400. In `properties`, these are a `__proto__` key and a `constructor` object with a `prototype` key, both of which the schema rejects too (ADR-0001). The batch route parses without this guard, so that only the event is rejected, not the whole body (ADR-0013).
 
 ### Validation check
 
