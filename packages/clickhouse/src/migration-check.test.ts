@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { createClickHouse } from "./client"
 import { migrateToLatest } from "./migrate"
-import { allMigrationsApplied, migrationNames } from "./migration-check"
+import {
+  allMigrationsApplied,
+  migrationNames,
+  TABLE_NAMES,
+} from "./migration-check"
 import { migrationsDir, readMigrationFiles } from "./sql-files"
 import { queryRows } from "./test-utils"
 import { type TempDatabase, withTempDatabase } from "./testing"
@@ -115,6 +119,64 @@ describe.skipIf(!adminUrl)("allMigrationsApplied", () => {
       clickhouse_settings: { lightweight_deletes_sync: "2" },
     })
     expect(await allMigrationsApplied(temp.client)).toBe(false)
+  })
+
+  it("expects every table and view that the migrations create", async () => {
+    temp = await withTempDatabase()
+    const created = (await tables(temp.client)) as { name: string }[]
+
+    // The other two are the migrator's own.
+    expect(created.map((row) => row.name).sort()).toEqual(
+      [...TABLE_NAMES, "schema_migrations", "schema_migrations_lock"].sort(),
+    )
+  })
+
+  it.each(TABLE_NAMES)("is false when %s is gone", async (name) => {
+    temp = await withTempDatabase()
+    await temp.client.command({ query: `DROP TABLE ${name}` })
+    expect(await allMigrationsApplied(temp.client)).toBe(false)
+  })
+
+  it.each([
+    [
+      "events",
+      "CREATE TABLE events (project_id UUID) ENGINE = MergeTree ORDER BY tuple()",
+    ],
+    [
+      "identity_links_mv",
+      "CREATE TABLE identity_links_mv (project_id UUID) ENGINE = MergeTree ORDER BY tuple()",
+    ],
+    [
+      "identity_links_mv",
+      "CREATE MATERIALIZED VIEW identity_links_mv TO identity_overrides AS SELECT project_id FROM events",
+    ],
+    [
+      "identity_links_mv",
+      "CREATE MATERIALIZED VIEW identity_links_mv TO identity_links AS SELECT project_id FROM identity_overrides",
+    ],
+  ])("is false when %s is something else: %s", async (name, query) => {
+    temp = await withTempDatabase()
+    await temp.client.command({ query: `DROP TABLE ${name}` })
+    await temp.client.command({ query })
+    expect(await allMigrationsApplied(temp.client)).toBe(false)
+  })
+
+  it.each([
+    ["reads", "TO identity_links AS SELECT project_id FROM other.events"],
+    ["writes", "TO other.identity_links AS SELECT project_id FROM events"],
+  ])("is false when the view %s in another database", async (_what, clause) => {
+    temp = await withTempDatabase()
+    const other = await withTempDatabase()
+
+    try {
+      await temp.client.command({ query: "DROP TABLE identity_links_mv" })
+      await temp.client.command({
+        query: `CREATE MATERIALIZED VIEW identity_links_mv ${clause.replace("other", other.database)}`,
+      })
+      expect(await allMigrationsApplied(temp.client)).toBe(false)
+    } finally {
+      await other.dispose()
+    }
   })
 
   it("throws when the signal is already aborted", async () => {

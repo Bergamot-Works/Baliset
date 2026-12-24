@@ -8,7 +8,7 @@ import {
 } from "@baliset/clickhouse"
 import {
   createDb,
-  findApiKey,
+  findApiKeys,
   allMigrationsApplied as postgresMigrated,
 } from "@baliset/db"
 
@@ -138,9 +138,9 @@ export function buildApp(
   })
 
   void app.register(batchRoute, {
-    keys: createKeyStore((key) => findApiKey(db, key)),
+    keys: createKeyStore((keys) => findApiKeys(db, keys)),
     prefix: "/events",
-    ready: readiness.passedOnce,
+    ready: readiness.isOpen,
     writer: createEventWriter(clickhouse),
   })
 

@@ -178,31 +178,33 @@ ORDER BY tuple()`
 // compares them). The benchmark loads it directly from the generator's link
 // data instead of through the materialised view.
 export function identityLinksDdl(database: string): string {
-  return `-- One row per (project, anonymous_id, distinct_id) link with its earliest event
--- time. No event counter: resent events and re-inserted events only repeat a
+  return `-- One row per (project, environment, anonymous_id, distinct_id) link with its
+-- earliest event time. No event counter: resent events and re-inserted events only repeat a
 -- min() that is already stored, so they cannot change anything.
 CREATE TABLE ${q(database)}.identity_links_bench
 (
     project_id UUID,
+    environment LowCardinality(String),
     anonymous_id String,
     distinct_id String,
     first_linked_at SimpleAggregateFunction(min, DateTime64(3, 'UTC'))
 )
 ENGINE = AggregatingMergeTree
-ORDER BY (project_id, anonymous_id, distinct_id)`
+ORDER BY (project_id, environment, anonymous_id, distinct_id)`
 }
 
 export function identityOverridesDdl(database: string): string {
   return `CREATE TABLE ${q(database)}.identity_overrides_bench
 (
     project_id UUID,
+    environment LowCardinality(String),
     anonymous_id String,
     distinct_id String,
     unmerged_at DateTime64(3, 'UTC') DEFAULT now64(3),
     actor String DEFAULT ''
 )
 ENGINE = MergeTree
-ORDER BY (project_id, anonymous_id, distinct_id)`
+ORDER BY (project_id, environment, anonymous_id, distinct_id)`
 }
 
 // Same text as sql/0005_identity_mapping_view.sql over the bench tables.
@@ -216,6 +218,7 @@ export function identityMappingViewDdl(database: string): string {
 CREATE VIEW ${db}.identity_mapping_bench AS
 SELECT
     project_id,
+    environment,
     anonymous_id,
     winner AS distinct_id,
     ids - 1 AS conflicting_ids
@@ -223,6 +226,7 @@ FROM
 (
     SELECT
         project_id,
+        environment,
         anonymous_id,
         argMin(distinct_id, (first_linked_at, distinct_id)) AS winner,
         count() AS ids
@@ -230,20 +234,22 @@ FROM
     (
         SELECT
             project_id,
+            environment,
             anonymous_id,
             distinct_id,
             min(first_linked_at) AS first_linked_at
         FROM ${db}.identity_links_bench
-        WHERE (project_id, anonymous_id, distinct_id) NOT IN (
-            SELECT project_id, anonymous_id, distinct_id FROM ${db}.identity_overrides_bench
+        WHERE (project_id, environment, anonymous_id, distinct_id) NOT IN (
+            SELECT project_id, environment, anonymous_id, distinct_id FROM ${db}.identity_overrides_bench
         )
-        GROUP BY project_id, anonymous_id, distinct_id
+        GROUP BY project_id, environment, anonymous_id, distinct_id
     )
-    GROUP BY project_id, anonymous_id
+    GROUP BY project_id, environment, anonymous_id
 )`
 }
 
-// Dictionary layout: complex_key_hashed. The key is (project_id, anonymous_id),
+// Dictionary layout: complex_key_hashed. The key is (project_id, environment,
+// anonymous_id),
 // a composite key, so the flat layout (UInt64 keys only) does not apply.
 // The dictionary reads the mapping view from the same server through the
 // native port, which needs the connecting user's name and password (the
@@ -270,11 +276,12 @@ export function identityDictionaryDdl(
   return `CREATE DICTIONARY ${db}.identity_dict
 (
     project_id UUID,
+    environment String,
     anonymous_id String,
     distinct_id String
 )
-PRIMARY KEY project_id, anonymous_id
-SOURCE(CLICKHOUSE(QUERY ${sqlString(`SELECT project_id, anonymous_id, distinct_id FROM ${db}.identity_mapping_bench`)}${auth}))
+PRIMARY KEY project_id, environment, anonymous_id
+SOURCE(CLICKHOUSE(QUERY ${sqlString(`SELECT project_id, environment, anonymous_id, distinct_id FROM ${db}.identity_mapping_bench`)}${auth}))
 LIFETIME(0)
 LAYOUT(COMPLEX_KEY_HASHED())`
 }

@@ -2,6 +2,10 @@ import type { FastifyBaseLogger } from "fastify"
 
 // For all that one store is asked, which can be more than one query.
 const CHECK_TIMEOUT_MS = 2_000
+// How old the answer behind the open gate may get.
+const RECHECK_MS = 5_000
+// How often a closed gate asks, so that batches do not keep the stores busy.
+const CLOSED_RECHECK_MS = 1_000
 
 /** Whether a store has every migration applied. Throws when it cannot answer. */
 export type StoreCheck = (signal: AbortSignal) => Promise<boolean>
@@ -9,17 +13,24 @@ export type StoreCheck = (signal: AbortSignal) => Promise<boolean>
 export interface Readiness {
   /** Asks every store now. */
   check(): Promise<boolean>
-  /** Whether a check has passed once. Asks now if none has. */
-  passedOnce(): Promise<boolean>
+  /**
+   * Whether batches can be taken: a check has passed, and no store has said since
+   * that something is missing. A store that cannot answer does not close it.
+   * Asks now if the last check is 5 seconds old, or 1 second while closed.
+   */
+  isOpen(): Promise<boolean>
 }
 
 export function createReadiness(
   stores: Record<string, StoreCheck>,
   log: Pick<FastifyBaseLogger, "warn">,
+  { now = () => performance.now() }: { now?: () => number } = {},
 ): Readiness {
-  let passed = false
+  let open = false
+  let checkedAt = -Infinity
   let running: Promise<boolean> | undefined
 
+  // Undefined when the store cannot answer.
   async function ask(store: string, check: StoreCheck) {
     const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS)
     // Not every check can be stopped, so it is no longer waited for.
@@ -31,6 +42,8 @@ export function createReadiness(
       if (await Promise.race([check(signal), expired])) return true
 
       log.warn({ store }, "store migrations not applied")
+
+      return false
     } catch (error) {
       // The code only: a message can name hosts.
       const { code } = error as { code?: unknown }
@@ -46,9 +59,9 @@ export function createReadiness(
         },
         "store not ready",
       )
-    }
 
-    return false
+      return undefined
+    }
   }
 
   // Requests that come while a check is under way share it.
@@ -59,7 +72,9 @@ export function createReadiness(
       .then((answers) => {
         const ready = answers.every(Boolean)
 
-        passed ||= ready
+        if (ready) open = true
+        else if (answers.includes(false)) open = false
+        checkedAt = now()
 
         return ready
       })
@@ -70,5 +85,14 @@ export function createReadiness(
     return running
   }
 
-  return { check, passedOnce: async () => passed || check() }
+  async function isOpen() {
+    const maxAge = open ? RECHECK_MS : CLOSED_RECHECK_MS
+
+    // A check under way is waited for.
+    if (running || now() - checkedAt >= maxAge) await check()
+
+    return open
+  }
+
+  return { check, isOpen }
 }

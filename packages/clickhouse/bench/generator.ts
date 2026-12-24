@@ -69,6 +69,7 @@ export function resolveParams(
 
 export interface LinkRow {
   project_id: string
+  environment: string
   anonymous_id: string
   distinct_id: string
   first_linked_at: string
@@ -424,6 +425,7 @@ export function generateUser(model: Model, userIndex: number): UserOutput {
       events.push(row(ts, LOGIN_EVENT, distinctId, anonymousId, {}))
       link = {
         project_id: projectId,
+        environment,
         anonymous_id: anonymousId,
         distinct_id: distinctId,
         first_linked_at: formatTimestamp(ts),

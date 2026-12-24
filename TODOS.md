@@ -28,13 +28,25 @@
 
 ## Ingest
 
-### Decide how identity links are trusted
+### Define what a resent event with another anonymous id means
 
-**What:** Decide whether identity links are scoped per environment or taken only from trusted sources, and define what two events with the same id and different anonymous ids mean.
+**What:** Decide what two events with the same id and different anonymous ids mean.
 
-**Why:** `identity_links` has no environment, so a development or staging key can change production identity. Events that collapse under `FINAL` can still leave two different links behind.
+**Why:** Events that collapse under `FINAL` can still leave two different identity links behind.
 
-**Context:** ADR-0003 accepts client-asserted links limited to ids the attacker controls, not this crossing. See `packages/clickhouse/sql/0003_identity_links_mv.sql`. Settle this before a browser SDK ships.
+**Context:** See `packages/clickhouse/sql/0003_identity_links_mv.sql`. Links are already separate per environment.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** The batch ingest endpoint (#23).
+
+### Rate limits and fair shares for ingest
+
+**What:** Limit requests per client or project.
+
+**Why:** A flood of made-up keys can fill the 10,000 places for key lookups, and one project's key can fill the room for batches. Both answer 503 to everyone else.
+
+**Context:** See `apps/ingest/src/keys.ts` and `batch-route.ts`, and ADR-0013.
 
 **Effort:** M
 **Priority:** P2

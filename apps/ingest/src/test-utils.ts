@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net"
 import { createServer } from "node:net"
 import { fileURLToPath } from "node:url"
 
-import { migrationNames } from "@baliset/clickhouse"
+import { migrationNames, TABLE_NAMES } from "@baliset/clickhouse"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -53,7 +53,7 @@ export async function stubClickHouse(
       }
 
       response.end(
-        migrationNames()
+        [...migrationNames(), ...TABLE_NAMES]
           .map((name) => `${JSON.stringify({ name })}\n`)
           .join(""),
       )

@@ -130,7 +130,8 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
       `SELECT coalesce(m.distinct_id, e.distinct_id) AS resolved
        FROM ${db()}.events AS e
        LEFT JOIN ${db()}.identity_mapping AS m
-         ON e.project_id = m.project_id AND e.anonymous_id = m.anonymous_id
+         ON e.project_id = m.project_id AND e.environment = m.environment
+         AND e.anonymous_id = m.anonymous_id
        WHERE e.event_name = 'pre_login'
        SETTINGS join_use_nulls = 1`,
     )
@@ -146,7 +147,12 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
     await temp.client.insert({
       table: "identity_overrides",
       values: [
-        { project_id: PROJECT_ID, anonymous_id: "a1", distinct_id: "u1" },
+        {
+          project_id: PROJECT_ID,
+          environment: "production",
+          anonymous_id: "a1",
+          distinct_id: "u1",
+        },
       ],
       format: "JSONEachRow",
     })
@@ -158,6 +164,44 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
     })
     expect(await count(temp.client, `${db()}.identity_links`)).toBe(2)
     expect(await count(temp.client, `${db()}.events`)).toBe(2)
+  })
+
+  it("keeps the links and overrides of one environment out of another", async () => {
+    await reset()
+    // The staging link is the earlier one, so it would win if they were shared.
+    await insertEvents(temp.client, [
+      makeEvent({
+        ...link("a1", "intruder", "2026-12-10 09:00:00.000"),
+        environment: "staging",
+      }),
+      link("a1", "u1", "2026-12-10 10:00:00.000"),
+    ])
+    const winners = () =>
+      queryRows<{ environment: string; distinct_id: string }>(
+        temp.client,
+        `SELECT environment, distinct_id FROM ${db()}.identity_mapping
+         ORDER BY environment`,
+      )
+
+    expect(await winners()).toEqual([
+      { environment: "production", distinct_id: "u1" },
+      { environment: "staging", distinct_id: "intruder" },
+    ])
+
+    await temp.client.insert({
+      table: "identity_overrides",
+      values: [
+        {
+          project_id: PROJECT_ID,
+          environment: "staging",
+          anonymous_id: "a1",
+          distinct_id: "u1",
+        },
+      ],
+      format: "JSONEachRow",
+    })
+
+    expect(await winners()).toHaveLength(2)
   })
 
   // Merges are stopped for the suite; OPTIMIZE needs them running.
@@ -193,10 +237,12 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
     )
     expect(columns).toEqual([
       { table: "identity_links", name: "project_id" },
+      { table: "identity_links", name: "environment" },
       { table: "identity_links", name: "anonymous_id" },
       { table: "identity_links", name: "distinct_id" },
       { table: "identity_links", name: "first_linked_at" },
       { table: "identity_mapping", name: "project_id" },
+      { table: "identity_mapping", name: "environment" },
       { table: "identity_mapping", name: "anonymous_id" },
       { table: "identity_mapping", name: "distinct_id" },
       { table: "identity_mapping", name: "conflicting_ids" },
@@ -319,7 +365,8 @@ describe.skipIf(!adminUrl)("identity links and mapping view", () => {
                 coalesce(m.distinct_id, e.distinct_id) AS resolved
          FROM ${db()}.events AS e
          LEFT JOIN ${db()}.identity_mapping AS m
-           ON e.project_id = m.project_id AND e.anonymous_id = m.anonymous_id
+           ON e.project_id = m.project_id AND e.environment = m.environment
+         AND e.anonymous_id = m.anonymous_id
          WHERE e.event_name = 'resolve_me'
          ORDER BY event_distinct_id
          SETTINGS ${settings}`,

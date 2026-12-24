@@ -113,19 +113,70 @@ describe("createReadiness", () => {
     )
   }, 10_000)
 
-  it("asks until a check has passed once, and no more for the gate", async () => {
+  it("opens the gate on a passing check and asks again after 5 seconds", async () => {
+    let now = 0
     const postgres = vi.fn<StoreCheck>().mockResolvedValue(false)
-    const readiness = create(postgres)
+    const readiness = createReadiness(
+      { postgres },
+      { warn },
+      { now: () => now },
+    )
 
-    expect(await readiness.passedOnce()).toBe(false)
-
+    expect(await readiness.isOpen()).toBe(false)
     postgres.mockResolvedValue(true)
-    expect(await readiness.passedOnce()).toBe(true)
+    // Closed, it asks at most once a second.
+    now += 999
+    expect(await readiness.isOpen()).toBe(false)
+    expect(postgres).toHaveBeenCalledTimes(1)
+    now += 1
+    expect(await readiness.isOpen()).toBe(true)
 
-    postgres.mockResolvedValue(false)
-    expect(await readiness.passedOnce()).toBe(true)
+    now += 4_999
+    expect(await readiness.isOpen()).toBe(true)
     expect(postgres).toHaveBeenCalledTimes(2)
-    // /ready keeps asking.
+
+    now += 1
+    expect(await readiness.isOpen()).toBe(true)
+    expect(postgres).toHaveBeenCalledTimes(3)
+  })
+
+  it("closes the gate when a store says something is missing", async () => {
+    let now = 0
+    const clickhouse = vi.fn<StoreCheck>().mockResolvedValue(true)
+    const readiness = createReadiness(
+      { clickhouse },
+      { warn },
+      { now: () => now },
+    )
+
+    await readiness.isOpen()
+    clickhouse.mockResolvedValue(false)
+    now += 5_000
+    expect(await readiness.isOpen()).toBe(false)
+
+    // An outage does not open a closed gate.
+    clickhouse.mockRejectedValue(new Error("down"))
+    now += 1_000
+    expect(await readiness.isOpen()).toBe(false)
+
+    clickhouse.mockResolvedValue(true)
+    now += 1_000
+    expect(await readiness.isOpen()).toBe(true)
+  })
+
+  it("leaves the gate open when a store cannot answer", async () => {
+    let now = 0
+    const postgres = vi.fn<StoreCheck>().mockResolvedValue(true)
+    const readiness = createReadiness(
+      { postgres },
+      { warn },
+      { now: () => now },
+    )
+
+    await readiness.isOpen()
+    postgres.mockRejectedValue(new Error("down"))
+    now += 5_000
+    expect(await readiness.isOpen()).toBe(true)
     expect(await readiness.check()).toBe(false)
   })
 
@@ -133,7 +184,7 @@ describe("createReadiness", () => {
     const postgres = vi.fn<StoreCheck>().mockResolvedValue(true)
     const readiness = create(postgres)
 
-    await Promise.all([readiness.check(), readiness.passedOnce()])
+    await Promise.all([readiness.check(), readiness.isOpen()])
 
     expect(postgres).toHaveBeenCalledTimes(1)
   })
@@ -295,7 +346,7 @@ describe.skipIf(!hasStores)("readiness with real stores", () => {
   }, 60_000)
 
   it.each(["postgres", "clickhouse"])(
-    "answers 503 until the last %s migration is applied, then stays open",
+    "takes batches only while the last %s migration is applied",
     async (store) => {
       const service = await start()
       const key = await createKey()
@@ -345,14 +396,18 @@ describe.skipIf(!hasStores)("readiness with real stores", () => {
 
       await apply()
 
+      // A closed gate asks at most once a second.
+      await new Promise((resolve) => setTimeout(resolve, 1_100))
+
       // Without a call to /ready in between.
       expect((await batch(service, key)).statusCode).toBe(200)
       expect((await ready(service)).json()).toEqual({ status: "ok" })
 
       await revert()
 
+      // The check for /ready closes the gate again.
       expect((await ready(service)).statusCode).toBe(503)
-      expect((await batch(service, key)).statusCode).toBe(200)
+      expect((await batch(service, key)).statusCode).toBe(503)
     },
     60_000,
   )

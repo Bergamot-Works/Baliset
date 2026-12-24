@@ -1,6 +1,6 @@
 export {
   createApiKey,
-  findApiKey,
+  findApiKeys,
   generateApiKey,
   hashApiKey,
   listApiKeys,

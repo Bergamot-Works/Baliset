@@ -8,13 +8,16 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
   createApiKey,
-  findApiKey,
+  findApiKeys,
   generateApiKey,
   hashApiKey,
   listApiKeys,
   revokeApiKey,
 } from "./api-keys"
 import { type TempDatabase, withTempDatabase } from "./testing"
+
+const find = async (db: Parameters<typeof findApiKeys>[0], key: string) =>
+  (await findApiKeys(db, [key]))[0]
 
 describe("key format", () => {
   it("is bls_ plus 32 random bytes in base64url", () => {
@@ -115,6 +118,30 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
     })
   })
 
+  it("takes no keys, or more than a query can have parameters", async () => {
+    expect(await findApiKeys(temp.db, [])).toEqual([])
+
+    const many = Array.from({ length: 70_000 }, generateApiKey)
+
+    expect(await findApiKeys(temp.db, many)).toHaveLength(70_000)
+  })
+
+  it("finds several keys at once, each at its place", async () => {
+    const a = await createApiKey(temp.db, defaults)
+    const b = await createApiKey(temp.db, {
+      ...defaults,
+      environment: "staging",
+    })
+
+    expect(
+      await findApiKeys(temp.db, [b.key, generateApiKey(), a.key]),
+    ).toMatchObject([
+      { environment: "staging" },
+      undefined,
+      { environment: defaults.environment },
+    ])
+  })
+
   it("finds the project and environment of a key until it is revoked", async () => {
     const { id, key } = await createApiKey(temp.db, {
       ...defaults,
@@ -124,14 +151,14 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
       .selectFrom("projects")
       .select("id")
       .executeTakeFirstOrThrow()
-    expect(await findApiKey(temp.db, key)).toEqual({
+    expect(await find(temp.db, key)).toEqual({
       projectId,
       environment: "staging",
     })
-    expect(await findApiKey(temp.db, generateApiKey())).toBeUndefined()
+    expect(await find(temp.db, generateApiKey())).toBeUndefined()
 
     await revokeApiKey(temp.db, { id })
-    expect(await findApiKey(temp.db, key)).toBeUndefined()
+    expect(await find(temp.db, key)).toBeUndefined()
     const audit = await temp.db
       .selectFrom("audit_log")
       .selectAll()
@@ -218,11 +245,11 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
     await expect(
       revokeApiKey(temp.db, { id: b.id, org: "org-a" }),
     ).rejects.toThrow(/no active key/i)
-    expect(await findApiKey(temp.db, b.key)).toBeDefined()
+    expect(await find(temp.db, b.key)).toBeDefined()
 
     await revokeApiKey(temp.db, { id: b.id, org: "org-b" })
-    expect(await findApiKey(temp.db, b.key)).toBeUndefined()
-    expect(await findApiKey(temp.db, a.key)).toBeDefined()
+    expect(await find(temp.db, b.key)).toBeUndefined()
+    expect(await find(temp.db, a.key)).toBeDefined()
   })
 
   it("rolls the key change back when the audit row cannot be written", async () => {
@@ -238,7 +265,7 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
     ).rejects.toThrow(/refuse_all/)
     await expect(revokeApiKey(temp.db, { id })).rejects.toThrow(/refuse_all/)
     expect(await counts()).toEqual(before)
-    expect(await findApiKey(temp.db, key)).toBeDefined()
+    expect(await find(temp.db, key)).toBeDefined()
   })
 
   describe("command line", () => {
@@ -262,7 +289,7 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
       const key = created.stdout.trim()
       expect(key).toMatch(/^bls_[A-Za-z0-9_-]{43}$/)
       expect(created.stderr).not.toContain(key)
-      expect(await findApiKey(temp.db, key)).toMatchObject({
+      expect(await find(temp.db, key)).toMatchObject({
         environment: "development",
       })
 
@@ -274,7 +301,7 @@ describe.skipIf(!process.env["DATABASE_URL"])("against Postgres", () => {
       expect(stdout).not.toContain(key)
 
       await run("revoke", listed?.id ?? "")
-      expect(await findApiKey(temp.db, key)).toBeUndefined()
+      expect(await find(temp.db, key)).toBeUndefined()
     }, 30_000)
 
     it("fails on wrong usage", async () => {

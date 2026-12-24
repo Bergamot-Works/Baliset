@@ -32,9 +32,9 @@ SDKs need one way to send events to the ingest service (ADR-0012), and have to k
 
 The body is a strict object, `events` alone, with 1 to 500 events and at most 1 MiB (1,048,576 bytes). It has to be valid UTF-8; a leading byte order mark is skipped. Compressed bodies are not accepted (`Content-Encoding` must be absent or `identity`). Events are checked one by one, so a bad event does not reject the others.
 
-`POST` is the only method: any other gets 405 with `Allow: POST`, without a key, apart from `OPTIONS` for CORS.
+`POST` is the only method. Every other one gets 405 with `Allow: POST`, without a key, except `OPTIONS`, which is answered for CORS with 204. `CONNECT` and methods unknown to the HTTP parser never reach the route.
 
-A `POST` is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the wrapper, the event count. The gate and the key are checked before the body is read.
+A `POST` is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the `Accept` header, the wrapper, the event count, room for the batch (see Storage), the key again, the gate again. The gate and the key are first checked before the body is read.
 
 ### Versioning
 
@@ -42,6 +42,7 @@ The path names the resource and carries no version. The version of the contract 
 
 - The version is a whole number and changes only for a change that would break an existing client. The server then takes the old and the new media type side by side.
 - There is no default. Plain `application/json`, or a version the server does not know, gets 415 with `Accept-Post` naming what it takes.
+- An `Accept` header that does not allow the v1 media type gets 406 and nothing is stored. No `Accept`, `*/*` and `application/*` allow it. Errors are problem details whatever `Accept` says.
 - Ingest is self-hosted, so an SDK can be newer than its server. The request wrapper and the event envelope refuse unknown fields, so a new request field needs a new version, and an SDK that gets 415 can fall back to an older one.
 
 ### Response
@@ -64,10 +65,11 @@ An error is a problem details object (RFC 9457): `{ "title": "<status text>", "s
 | 400            | `invalid_body`                    | Wrong wrapper shape, zero events, or an unreadable body | Do not retry unchanged                                              |
 | 401            | `invalid_key`                     | Key missing, malformed, unknown or revoked              | Stop and report                                                     |
 | 405            | `method_not_allowed`              | Not `POST`                                              | Do not retry                                                        |
+| 406            | `not_acceptable`                  | `Accept` does not allow the v1 answer                   | Do not retry unchanged                                              |
 | 413            | `body_too_large`                  | Over 1 MiB                                              | Split and resend; drop and report an event that gets 413 on its own |
 | 413            | `too_many_events`                 | Over 500 events                                         | Split and resend                                                    |
 | 415            | `unsupported_media_type`          | Unknown media type or version, none, or compressed      | Do not retry unchanged                                              |
-| 503            | `unavailable`, with `Retry-After` | Stores not ready, or Postgres or ClickHouse failing     | Resend the same batch with backoff                                  |
+| 503            | `unavailable`, with `Retry-After` | Stores not ready or failing, or too many batches        | Resend the same batch with backoff                                  |
 | 408, other 5xx | none                              | Write outcome unknown; a 500 (a bug) carries no `code`  | Resend the same batch with backoff                                  |
 | no response    |                                   | Write outcome unknown                                   | Resend the same batch with backoff                                  |
 
@@ -104,14 +106,14 @@ There is no `sent_at` to correct a skewed client clock. The correction would dif
 
 ### CORS
 
-For `/events`: any origin, method `POST`, request headers `Authorization` and `Content-Type`, no credentials, `Retry-After` exposed. A preflight needs no key and is answered even before the stores are ready. The key, not the origin, decides who may write, and no cookie is involved, so restricting origins would protect nothing. Errors answered by `POST /events` carry the CORS headers; 404s, HTTP parser errors, request timeouts and the shutdown 503 do not, so a browser sees them as no response.
+For `/events`: any origin, method `POST`, request headers `Accept`, `Authorization` and `Content-Type`, no credentials, `Retry-After` and `Accept-Post` exposed. A preflight needs no key and is answered even before the stores are ready. The key, not the origin, decides who may write, and no cookie is involved, so restricting origins would protect nothing. Errors answered by `POST /events` carry the CORS headers; 404s, HTTP parser errors, request timeouts and the shutdown 503 do not, so a browser sees them as no response.
 
 `navigator.sendBeacon` cannot be used, as it cannot set `Authorization`. A web SDK uses `fetch` with `keepalive`, whose body browsers cap at 64 KiB, so it must send smaller batches when a page closes.
 
 ### Keys
 
 - A key is `bls_` followed by 32 random bytes in base64url. `api_keys.key_hash` holds its SHA-256 in hex and `key_prefix` its first 12 characters. A fast hash is enough for a 256-bit random secret.
-- Ingest looks up only keys of that format. It remembers a found key for 60 seconds (at most 10,000 keys), so a revocation takes at most 60 seconds, and an unknown or revoked key for 10 seconds (at most 1,000), so that junk does not query Postgres each time. The two caches are separate, are keyed by the hash, and are per process. Requests for the same uncached key share one query.
+- Ingest looks up only keys of that format. It remembers a found key for 60 seconds (at most 10,000 keys), and checks the key again once the body has arrived, so a revocation applies to batches whose body arrives 60 seconds later, and an unknown or revoked key for 10 seconds (at most 1,000), so that junk does not query Postgres each time. The two caches are separate, are keyed by the hash, and are per process. Requests for the same uncached key share one lookup. A process runs one key query at a time, and the keys that arrive during it go into the next, so that a flood of unknown keys cannot fill the connection pool. At most 10,000 keys wait; more get 503, also for a real key that is not remembered. A lookup can wait for the query under way before its own, so it can take twice its deadline.
 - While Postgres is down, remembered keys keep their answer (200 or 401). Other well-formed keys get 503, never 401.
 - `mise run keys:create`, `keys:list` and `keys:revoke` take `--org <slug>`. With one organization it is used; with several it is required. `create` makes the organization `default` only when there is none, creates the project and environment if they are missing, and prints the key once, after the transaction has committed. `list` and `revoke` act only within the organization. Creating and revoking each write an `audit_log` row with `actor_type = 'system'` in the same transaction.
 
@@ -119,6 +121,7 @@ For `/events`: any origin, method `POST`, request headers `Authorization` and `C
 
 - One insert per batch, with `async_insert = 1` and `wait_for_async_insert = 1`: ClickHouse groups small inserts into larger parts and the response still waits for the write. No insert is made when every event is rejected.
 - Every insert sets `json_type_escape_dots_in_keys = 1`, so `a.b` and `a: { b }` stay distinct, and sets `input_format_try_infer_dates`, `input_format_try_infer_datetimes`, `input_format_json_read_bools_as_numbers` and `input_format_json_read_bools_as_strings` to 0. A dotted key is stored as the path `a%2Eb`; queries address it that way, and reading the JSON back needs the first setting too.
+- A process checks and writes at most 200 MiB of request bodies at once and answers 503 to more, which bounds what waits in memory behind a slow ClickHouse. A batch counts as its body, and as 16 KiB at least, from when the body has arrived and been read, so that slow uploads cannot use up the room, until it is answered.
 - At most 100 requests are open to ClickHouse at once (`max_open_connections` in `CLICKHOUSE_URL` overrides it); further inserts wait, within their deadline.
 - Safety net: the checks above should keep out every value ClickHouse refuses, and this covers what they miss. On error code 117 the writer repeats the insert synchronously and parsed serially (`async_insert = 0`, `input_format_parallel_parsing = 0`), which names the refused row. It inserts that row on its own and rejects it as `unstorable_event` only if ClickHouse refuses it alone, then repeats with the rest. If no row is named, the named row is stored on its own, or time runs out, the answer is 503. Every other error is answered 503. Logs hold the error code and, for a refused event, its position in the batch.
 
@@ -130,9 +133,9 @@ For `/events`: any origin, method `POST`, request headers `Authorization` and `C
 | ClickHouse insert, including the safety net | 6 seconds total | 503; the outcome is unknown, and resending unchanged events dedupes |
 | `GET /ready`, per store                     | 2 seconds       | 503                                                                 |
 
-`GET /ready` answers 200 only if Postgres and ClickHouse answer and every migration of the running build is applied to both. It only reads, and asks ClickHouse over a connection of its own so that it does not wait behind inserts.
+`GET /ready` answers 200 only if Postgres and ClickHouse answer and every migration of the running build is applied to both. In ClickHouse the tables and views have to exist too, each of its kind, and `identity_links_mv` has to read `events` and write `identity_links`, since a partial restore can bring back the records without them; its user has to be allowed to see them. It only reads, and asks ClickHouse over a connection of its own so that it does not wait behind inserts.
 
-`POST /events` answers 503 until such a check has passed once, because events stored before the migrations are complete could miss their identity links. The batch request runs the check itself, so nothing has to probe `/ready` first. The gate comes before the key check: until it has passed, a bad key also gets 503, not 401. Afterwards it stays open; a store that goes down later fails the lookup or the insert.
+`POST /events` answers 503 until such a check has passed, because events stored before the migrations are complete could miss their identity links. The batch request runs the check itself, so nothing has to probe `/ready` first. The gate comes before the key check: while it is closed, a bad key also gets 503, not 401. While batches arrive, the check is repeated when its answer is 5 seconds old, or 1 second while the gate is closed, and the gate closes again if a store says that a migration, table or view is missing. A store that cannot answer does not close it: the lookup or the insert fails instead. About 5 seconds of batches can still be written without their identity links, and more for as long as ClickHouse cannot answer the check, so stop ingest while it is restored.
 
 ## Alternatives
 
@@ -147,7 +150,7 @@ For `/events`: any origin, method `POST`, request headers `Authorization` and `C
 
 ## Consequences
 
-- **Identity links are not separated by environment.** `identity_links` (ADR-0008) has no environment, so a development or staging key can assert a link that changes how production events resolve, which goes beyond the limit ADR-0003 accepts for client-asserted links. Two events that collapse under `FINAL` but carry different `anonymous_id`s also leave both links behind. Whether links are scoped per environment or taken only from trusted sources is open, and has to be settled before a browser SDK ships.
+- Identity links are separate per environment (ADR-0008), so a development or staging key cannot change how production events resolve. Two events that collapse under `FINAL` but carry different `anonymous_id`s leave both links behind; what that should mean is open.
 - **A batch with very many refused events can stay unstored.** Each round of the safety net settles one event. If the checks miss a value that many events in one batch share, the rounds may not finish within the deadline: the batch is then answered 503 on every resend and its good events are not stored. It shows as repeated log entries with code 117. An SDK must bound its retries and then drop the batch, reporting it. The fix is a new check for that value. This limit is accepted.
 - SDKs have to implement the table of statuses, send ids beyond 2^53 as strings, and keep `event_id`, `event_name`, `distinct_id` and `timestamp` unchanged across retries.
 - A tracking plan can declare a property name containing `%2E`, which ingest rejects. Plan publication has to refuse such names.

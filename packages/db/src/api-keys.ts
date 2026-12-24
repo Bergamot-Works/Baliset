@@ -17,21 +17,29 @@ export function hashApiKey(key: string): string {
   return createHash("sha256").update(key).digest("hex")
 }
 
-/** What a key gives access to, or undefined if it is unknown or revoked. */
-export async function findApiKey(
+/**
+ * What each key gives access to, in the order of the keys, or undefined for an
+ * unknown or revoked one.
+ */
+export async function findApiKeys(
   db: Kysely<DB>,
-  key: string,
-): Promise<{ projectId: string; environment: string } | undefined> {
-  return db
+  keys: string[],
+): Promise<({ projectId: string; environment: string } | undefined)[]> {
+  const hashes = keys.map(hashApiKey)
+  const rows = await db
     .selectFrom("api_keys")
     .innerJoin("environments", "environments.id", "api_keys.environment_id")
     .select([
+      "api_keys.key_hash as hash",
       "api_keys.project_id as projectId",
       "environments.name as environment",
     ])
-    .where("api_keys.key_hash", "=", hashApiKey(key))
+    // One parameter for all of them: a query can have at most 65,535.
+    .where("api_keys.key_hash", "=", (eb) => eb.fn.any(eb.val(hashes)))
     .where("api_keys.revoked_at", "is", null)
-    .executeTakeFirst()
+    .execute()
+  const found = new Map(rows.map(({ hash, ...access }) => [hash, access]))
+  return hashes.map((hash) => found.get(hash))
 }
 
 interface Organization {

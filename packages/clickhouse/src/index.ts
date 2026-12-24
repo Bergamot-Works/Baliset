@@ -8,4 +8,8 @@ export {
   EventWriteError,
   type EventWriter,
 } from "./event-writer"
-export { allMigrationsApplied, migrationNames } from "./migration-check"
+export {
+  allMigrationsApplied,
+  migrationNames,
+  TABLE_NAMES,
+} from "./migration-check"

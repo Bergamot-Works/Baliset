@@ -62,6 +62,7 @@ describe("oracle on a hand-built fixture", () => {
     links: [
       {
         project_id: P,
+        environment: "production",
         anonymous_id: "a2",
         distinct_id: "u6",
         first_linked_at: "2026-12-02 10:05:00.000",
@@ -107,6 +108,7 @@ describe("oracle on a hand-built fixture", () => {
     const at = "2026-12-05 10:00:00.000"
     const tied = (distinct_id: string): LinkRow => ({
       project_id: P,
+      environment: "production",
       anonymous_id: "a3",
       distinct_id,
       first_linked_at: at,
@@ -123,6 +125,32 @@ describe("oracle on a hand-built fixture", () => {
         oracleResult({ events, links }, { ...base, identity: true }),
       ).toEqual([1, 1, 0])
     }
+  })
+
+  it("does not resolve through a link of another environment", () => {
+    const links = data.links.map((l) => ({ ...l, environment: "staging" }))
+
+    expect(
+      oracleResult({ ...data, links }, { ...base, identity: true }),
+    ).toEqual([4, 2, 1])
+  })
+
+  it("does not confuse an environment and an id that hold a separator", () => {
+    const events = data.events.map((e) =>
+      e.distinct_id === "a2" ? { ...e, environment: "qa|blue" } : e,
+    )
+    const links = data.links.map((l) => ({
+      ...l,
+      environment: "qa",
+      anonymous_id: "blue|a2",
+    }))
+
+    expect(
+      oracleResult(
+        { events, links },
+        { ...base, environment: "qa|blue", identity: true },
+      ),
+    ).toEqual([1, 0, 0])
   })
 
   it("counts events by name", () => {

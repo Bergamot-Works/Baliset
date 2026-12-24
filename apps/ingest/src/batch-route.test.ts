@@ -468,7 +468,7 @@ describe("POST /events with stubbed stores", () => {
     })
   })
 
-  it.each(["GET", "HEAD", "PUT", "PATCH", "DELETE"] as const)(
+  it.each(["GET", "HEAD", "PUT", "PATCH", "DELETE", "TRACE"] as const)(
     "answers 405 to %s, whatever the key, body or readiness",
     async (method) => {
       ready.mockResolvedValue(false)
@@ -500,8 +500,273 @@ describe("POST /events with stubbed stores", () => {
     },
   )
 
+  it.each(["PROPFIND", "SEARCH", "LOCK"])(
+    "answers 405 to %s too",
+    async (method) => {
+      const response = await app.inject({
+        method: method as "GET",
+        url: "/events",
+      })
+
+      expect(response.statusCode).toBe(405)
+      expect(response.headers["allow"]).toBe("POST")
+    },
+  )
+
+  it.each([
+    "*/*",
+    "application/*",
+    "application/vnd.baliset.v1+json",
+    "Application/VND.Baliset.V1+JSON; charset=utf-8",
+    "application/json, text/plain, */*",
+    "application/vnd.baliset.v1+json;q=0.1, */*;q=0",
+    'application/vnd.baliset.v1+json;profile="a;q=0;b"',
+  ])("answers a client that accepts %s", async (accept) => {
+    const response = await app.inject(
+      post(key, { events: [event()] }, { accept }),
+    )
+
+    expect(response.statusCode).toBe(200)
+  })
+
+  it.each([
+    "",
+    "application/json",
+    "application/vnd.baliset.v9+json",
+    "text/*",
+    "application/vnd.baliset.v1+json;q=0",
+    "application/vnd.baliset.v1+json; q=0.000, */*",
+    "application/*;q=0, */*",
+  ])("answers 406, storing nothing, to Accept: %s", async (accept) => {
+    const response = await app.inject(
+      post(key, { events: [event()] }, { accept }),
+    )
+
+    expect(response.statusCode).toBe(406)
+    expect(response.headers["content-type"]).toMatch(
+      /^application\/problem\+json/,
+    )
+    expect(response.json()).toEqual({
+      code: "not_acceptable",
+      status: 406,
+      title: "Not Acceptable",
+    })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("answers 415, not 406, to a version it does not know", async () => {
+    const newer = "application/vnd.baliset.v9+json"
+    const response = await app.inject(
+      post(key, "{}", { accept: newer, "content-type": newer }),
+    )
+
+    expect(response.statusCode).toBe(415)
+  })
+
+  it("refuses a key that stops working while the body arrives", async () => {
+    find.mockResolvedValueOnce(access).mockResolvedValue(undefined)
+
+    const response = await app.inject(post(key, { events: [event()] }))
+
+    expect(response.statusCode).toBe(401)
+    expect(response.headers["www-authenticate"]).toBe("Bearer")
+    expect(response.json()).toEqual(invalidKey)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("takes the time of receipt before it checks the key again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+
+    try {
+      // One second inside the window of 365 days.
+      const timestamp = new Date(Date.now() - 365 * 86_400_000 + 1_000)
+
+      find.mockResolvedValueOnce(access).mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 5_000)
+        return access
+      })
+
+      const response = await app.inject(
+        post(key, {
+          events: [event({ timestamp: timestamp.toISOString() })],
+        }),
+      )
+
+      expect(response.json()).toEqual({ accepted: 1, rejected: [] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe("batches in progress", () => {
+    const MiB = 1024 * 1024
+
+    async function limited(maxBytesInProgress?: number) {
+      const server = Fastify()
+
+      await server.register(batchRoute, {
+        keys: { find },
+        maxBytesInProgress,
+        prefix: "/events",
+        ready,
+        writer: { write },
+      })
+
+      return server
+    }
+
+    function heldWrites() {
+      let finish = () => {}
+      const writing = new Promise<number[]>((resolve) => {
+        finish = () => resolve([])
+      })
+
+      write.mockReturnValue(writing)
+
+      return () => finish()
+    }
+
+    // Bytes of whitespace count like any other.
+    const body = (bytes: number) =>
+      JSON.stringify({ events: [event()] }).padEnd(bytes, " ")
+
+    it("refuses a batch that would pass the byte limit, then takes more", async () => {
+      const server = await limited(MiB)
+      const finish = heldWrites()
+      const send = (bytes: number) => server.inject(post(key, body(bytes)))
+      const held = send(MiB - 20_000)
+
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+
+      const refused = await send(30_000)
+
+      expect(refused.statusCode).toBe(503)
+      expect(refused.headers["retry-after"]).toBe("5")
+      expect(refused.json()).toEqual(unavailable)
+
+      const fitting = send(20_000)
+
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+      finish()
+      expect((await held).statusCode).toBe(200)
+      expect((await fitting).statusCode).toBe(200)
+      expect((await send(MiB)).statusCode).toBe(200)
+      await server.close()
+    })
+
+    it("counts a small batch as 16 KiB", async () => {
+      const server = await limited(32 * 1024)
+      const finish = heldWrites()
+      const send = () => server.inject(post(key, body(0)))
+      const held = [send(), send()]
+
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+      expect((await send()).statusCode).toBe(503)
+      finish()
+      await Promise.all(held)
+      await server.close()
+    })
+
+    it("takes far more than 200 small batches at once by default", async () => {
+      const finish = heldWrites()
+      const held = Array.from({ length: 1_000 }, () =>
+        app.inject(post(key, { events: [event()] })),
+      )
+
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1_000), 10_000)
+      finish()
+
+      const statuses = (await Promise.all(held)).map((r) => r.statusCode)
+
+      expect(new Set(statuses)).toEqual(new Set([200]))
+    }, 20_000)
+
+    it("counts a batch while its key is checked again", async () => {
+      const server = await limited(16 * 1024)
+      let finish = () => {}
+      const checking = new Promise<typeof access>((resolve) => {
+        finish = () => resolve(access)
+      })
+      const seen = new Set<string>()
+
+      find.mockImplementation(async (sent) => {
+        if (seen.has(sent)) return checking
+        seen.add(sent)
+        return access
+      })
+
+      const send = () =>
+        server.inject(post(generateApiKey(), { events: [event()] }))
+      const held = send()
+
+      await vi.waitFor(() => expect(find).toHaveBeenCalledTimes(2))
+      expect((await send()).statusCode).toBe(503)
+      expect(find).toHaveBeenCalledTimes(3)
+      finish()
+      expect((await held).statusCode).toBe(200)
+      await server.close()
+    })
+
+    it("frees the room of a batch whose write fails", async () => {
+      const server = await limited(16 * 1024)
+
+      write.mockRejectedValueOnce(new EventWriteError(MARKER, "ECONNREFUSED"))
+
+      const send = () => server.inject(post(key, { events: [event()] }))
+
+      expect((await send()).statusCode).toBe(503)
+      expect((await send()).statusCode).toBe(200)
+      await server.close()
+    })
+  })
+
+  it("writes nothing if the gate closed while the body arrived", async () => {
+    ready.mockResolvedValueOnce(true).mockResolvedValue(false)
+
+    const response = await app.inject(post(key, { events: [event()] }))
+
+    expect(response.statusCode).toBe(503)
+    expect(response.json()).toEqual(unavailable)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("parses a long Accept header of unfinished quotes quickly", async () => {
+    const accept = `"${'\\"'.repeat(7_000)}`
+    const start = performance.now()
+
+    for (let i = 0; i < 20; i++) {
+      await app.inject(post(key, { events: [event()] }, { accept }))
+    }
+
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+
   describe("CORS", () => {
     const origin = "https://shop.example"
+
+    it.each<Record<string, string>>([{}, { origin }])(
+      "answers a bare OPTIONS %j without a text error",
+      async (headers) => {
+        const response = await app.inject({
+          method: "OPTIONS",
+          url: "/events",
+          headers,
+        })
+
+        expect(response.statusCode).toBe(204)
+        expect(response.body).toBe("")
+      },
+    )
+
+    it("lets a browser read which media type is accepted", async () => {
+      const response = await app.inject(
+        post(key, "x", { "content-type": "application/json", origin }),
+      )
+
+      expect(response.headers["access-control-expose-headers"]).toBe(
+        "Retry-After, Accept-Post",
+      )
+    })
 
     it("answers a preflight without a key", async () => {
       const response = await app.inject({
@@ -516,7 +781,7 @@ describe("POST /events with stubbed stores", () => {
 
       expect(response.statusCode).toBe(204)
       expect(response.headers).toMatchObject({
-        "access-control-allow-headers": "Authorization, Content-Type",
+        "access-control-allow-headers": "Accept, Authorization, Content-Type",
         "access-control-allow-methods": "POST",
         "access-control-allow-origin": "*",
       })
@@ -545,7 +810,7 @@ describe("POST /events with stubbed stores", () => {
         expect(response.statusCode).toBe(status)
         expect(response.headers).toMatchObject({
           "access-control-allow-origin": "*",
-          "access-control-expose-headers": "Retry-After",
+          "access-control-expose-headers": "Retry-After, Accept-Post",
         })
       },
     )
@@ -900,7 +1165,7 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
       await clickhouse.client.command({ query: "DROP TABLE events SYNC" })
       await clickhouse.client.command({
         query:
-          "CREATE TABLE events (event_name UInt8, distinct_id UInt8) ENGINE = Memory",
+          "CREATE TABLE events (event_name UInt8, distinct_id UInt8) ENGINE = ReplacingMergeTree ORDER BY tuple()",
       })
 
       const quoted = clickhouse.client.insert({

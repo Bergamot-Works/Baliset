@@ -53,17 +53,67 @@ function createCache<V>({
   }
 }
 
+type Lookup = (keys: string[]) => Promise<(KeyAccess | undefined)[]>
+
+// Far more than one query's duration brings in, short of a flood.
+const MAX_WAITING = 10_000
+
+/**
+ * Looks keys up with one query at a time: those that arrive during it go into the
+ * next. So a flood of unknown keys takes one connection, and a real key only
+ * waits for the query under way, not behind each of them.
+ */
+function inTurns(lookup: Lookup) {
+  let waiting: {
+    key: string
+    resolve: (access: KeyAccess | undefined) => void
+    reject: (error: unknown) => void
+  }[] = []
+  let querying = false
+
+  async function query() {
+    querying = true
+
+    while (waiting.length > 0) {
+      const batch = waiting
+      waiting = []
+
+      try {
+        const found = await lookup(batch.map(({ key }) => key))
+
+        batch.forEach(({ resolve }, i) => resolve(found[i]))
+      } catch (error) {
+        for (const { reject } of batch) reject(error)
+      }
+    }
+
+    querying = false
+  }
+
+  return (key: string) =>
+    new Promise<KeyAccess | undefined>((resolve, reject) => {
+      if (waiting.length >= MAX_WAITING) {
+        reject(new Error("Too many key lookups waiting"))
+        return
+      }
+
+      waiting.push({ key, resolve, reject })
+      if (!querying) void query()
+    })
+}
+
 export function createKeyStore(
-  lookup: (key: string) => Promise<KeyAccess | undefined>,
+  lookup: Lookup,
   { now = () => performance.now() }: { now?: () => number } = {},
 ): KeyStore {
+  const lookUpInTurn = inTurns(lookup)
   const found = createCache<KeyAccess>(FOUND)
   const unknown = createCache<true>(UNKNOWN)
   // Lookups under way, so that requests at the same time share one query.
   const pending = new Map<string, Promise<KeyAccess | undefined>>()
 
   async function lookUp(key: string, hash: string, since: number) {
-    const access = await lookup(key)
+    const access = await lookUpInTurn(key)
 
     if (access) found.set(hash, access, since)
     else unknown.set(hash, true, since)

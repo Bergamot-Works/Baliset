@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createApiKey,
   createDb,
-  findApiKey,
+  findApiKeys,
   generateApiKey,
   revokeApiKey,
 } from "@baliset/db"
@@ -19,11 +19,14 @@ const access = {
 describe("createKeyStore", () => {
   let now: number
   const clock = { now: () => now }
-  const lookup = vi.fn<(key: string) => Promise<typeof access | undefined>>()
+  type Answers = (typeof access | undefined)[]
+  const lookup = vi.fn<(keys: string[]) => Promise<Answers>>()
+  const answer = (result?: typeof access) => async (keys: string[]) =>
+    keys.map(() => result)
 
   beforeEach(() => {
     now = 1_000
-    lookup.mockReset().mockResolvedValue(access)
+    lookup.mockReset().mockImplementation(answer(access))
   })
 
   it.each([
@@ -50,7 +53,7 @@ describe("createKeyStore", () => {
     expect(lookup).toHaveBeenCalledTimes(1)
 
     now += 1
-    lookup.mockResolvedValue(undefined)
+    lookup.mockImplementation(answer())
     expect(await keys.find(key)).toBeUndefined()
     expect(lookup).toHaveBeenCalledTimes(2)
   })
@@ -61,7 +64,7 @@ describe("createKeyStore", () => {
 
     lookup.mockImplementationOnce(async () => {
       now += 1_500
-      return access
+      return [access]
     })
     await keys.find(key)
     now += 58_500
@@ -74,7 +77,7 @@ describe("createKeyStore", () => {
     const keys = createKeyStore(lookup, clock)
     const key = generateApiKey()
 
-    lookup.mockResolvedValueOnce(undefined)
+    lookup.mockImplementationOnce(answer())
     expect(await keys.find(key)).toBeUndefined()
     now += 9_999
     expect(await keys.find(key)).toBeUndefined()
@@ -93,7 +96,7 @@ describe("createKeyStore", () => {
       const keys = createKeyStore(lookup, clock)
       const all = Array.from({ length: limit + 1 }, generateApiKey)
 
-      lookup.mockResolvedValue(result)
+      lookup.mockImplementation(answer(result))
       for (const key of all) await keys.find(key)
       lookup.mockClear()
 
@@ -119,6 +122,67 @@ describe("createKeyStore", () => {
     expect(lookup).toHaveBeenCalledTimes(2)
   })
 
+  it("looks up the keys that arrive during a query together in the next", async () => {
+    const keys = createKeyStore(lookup, clock)
+    const [first, ...rest] = Array.from({ length: 50 }, generateApiKey)
+    let finish = () => {}
+
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([access])
+        }),
+    )
+
+    const all = Promise.all([first!, ...rest].map((key) => keys.find(key)))
+
+    expect(lookup).toHaveBeenCalledTimes(1)
+    finish()
+    expect(await all).toEqual(Array.from({ length: 50 }, () => access))
+    expect(lookup.mock.calls).toEqual([[[first]], [rest]])
+  })
+
+  it("refuses more than 10000 waiting lookups", async () => {
+    const keys = createKeyStore(lookup, clock)
+    let finish = () => {}
+
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([access])
+        }),
+    )
+
+    // One is being looked up, and 10000 wait.
+    const taken = Array.from({ length: 10_001 }, () =>
+      keys.find(generateApiKey()),
+    )
+
+    await expect(keys.find(generateApiKey())).rejects.toThrow(
+      "Too many key lookups",
+    )
+    finish()
+    expect(await Promise.all(taken)).toHaveLength(10_001)
+    expect(await keys.find(generateApiKey())).toEqual(access)
+  })
+
+  it("goes on to the waiting keys when a query fails", async () => {
+    const keys = createKeyStore(lookup, clock)
+    const outage = new Error("down")
+
+    lookup.mockRejectedValueOnce(outage)
+
+    const results = await Promise.allSettled([
+      keys.find(generateApiKey()),
+      keys.find(generateApiKey()),
+    ])
+
+    expect(results).toEqual([
+      { status: "rejected", reason: outage },
+      { status: "fulfilled", value: access },
+    ])
+  })
+
   it("looks a key up again after a shared lookup failed", async () => {
     const keys = createKeyStore(lookup, clock)
     const key = generateApiKey()
@@ -141,7 +205,7 @@ describe("createKeyStore", () => {
     const key = generateApiKey()
 
     await keys.find(key)
-    lookup.mockResolvedValue(undefined)
+    lookup.mockImplementation(answer())
     for (let i = 0; i < 1_001; i++) await keys.find(generateApiKey())
     lookup.mockClear()
 
@@ -158,7 +222,7 @@ describe("createKeyStore", () => {
     ]
 
     await keys.find(found)
-    lookup.mockResolvedValueOnce(undefined)
+    lookup.mockImplementationOnce(answer())
     await keys.find(unknown)
 
     const outage = new Error("down")
@@ -172,7 +236,7 @@ describe("createKeyStore", () => {
     await expect(keys.find(unknown)).rejects.toBe(outage)
     now += 50_000
     await expect(keys.find(found)).rejects.toBe(outage)
-    lookup.mockResolvedValue(access)
+    lookup.mockImplementation(answer(access))
     expect(await keys.find(other)).toEqual(access)
   })
 })
@@ -184,7 +248,7 @@ describe.skipIf(!process.env["DATABASE_URL"])("keys in Postgres", () => {
     let now = 0
 
     try {
-      const keys = createKeyStore((key) => findApiKey(db, key), {
+      const keys = createKeyStore((keys) => findApiKeys(db, keys), {
         now: () => now,
       })
       const { id, key } = await createApiKey(db, {

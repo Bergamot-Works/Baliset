@@ -13,6 +13,35 @@ export function migrationNames(): string[] {
     : __CLICKHOUSE_MIGRATION_NAMES__
 }
 
+// The tables and views of the migrations, with their engines. Checked as well as
+// their records, which can outlive them in a partial restore.
+const ENGINES = {
+  events: "ReplacingMergeTree",
+  identity_links: "AggregatingMergeTree",
+  identity_links_mv: "MaterializedView",
+  identity_mapping: "View",
+  identity_overrides: "MergeTree",
+}
+
+export const TABLE_NAMES = Object.keys(ENGINES)
+
+// The records, and the objects that are what they should be. A cluster has
+// Replicated or Shared forms of the engines. The materialized view has to read
+// events and write identity_links of this database, or no links are made.
+const PRESENT = `SELECT name FROM schema_migrations
+  UNION ALL
+  SELECT name FROM system.tables
+  WHERE database = currentDatabase()
+    AND (name, replaceRegexpOne(engine, '^(Replicated|Shared)', '')) IN (
+      ${Object.entries(ENGINES)
+        .map(([name, engine]) => `('${name}', '${engine}')`)
+        .join(", ")})
+    AND (name != 'identity_links_mv'
+      OR match(create_table_query,
+        concat(' TO \`?', currentDatabase(), '\`?\\.identity_links '))
+      AND match(create_table_query,
+        concat(' FROM \`?', currentDatabase(), '\`?\\.events([ )]|$)')))`
+
 const UNKNOWN_TABLE = "60"
 
 // The client drops its abort listener once the response headers are in, so the
@@ -39,8 +68,9 @@ async function readNames(
 }
 
 /**
- * Whether every migration of this build is applied. Reads only, unlike
- * migrationStatus. Throws when ClickHouse cannot answer, or on an abort.
+ * Whether every migration of this build is applied, and every table and view is
+ * there. Reads only, unlike migrationStatus. Throws when ClickHouse cannot
+ * answer, or on an abort.
  */
 export async function allMigrationsApplied(
   client: ClickHouseClient,
@@ -50,12 +80,14 @@ export async function allMigrationsApplied(
   abort_signal?.throwIfAborted()
   try {
     const result = await client.query({
-      query: "SELECT name FROM schema_migrations",
+      query: PRESENT,
       format: "JSONEachRow",
       abort_signal,
     })
-    const applied = await readNames(result, abort_signal)
-    return migrationNames().every((name) => applied.has(name))
+    const present = await readNames(result, abort_signal)
+    return [...migrationNames(), ...TABLE_NAMES].every((name) =>
+      present.has(name),
+    )
   } catch (error) {
     if ((error as { code?: unknown }).code === UNKNOWN_TABLE) return false
     throw error
