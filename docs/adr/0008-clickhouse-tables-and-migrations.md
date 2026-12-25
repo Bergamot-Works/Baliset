@@ -324,7 +324,7 @@ These rules come from the `clickhouse-best-practices` skill (ADR-0007).
 - Merges must keep up with ingest. With about 205 parts per partition at 100M rows, deduplicating reads were slow and 17 of them ran out of memory, so ingest batching, merge capacity and part counts need monitoring, and an operator needs a way to see when parts pile up.
 - The sort key was chosen on bytes read. Its effect on elapsed time is unconfirmed: the 10M and 100M runs did not separate the keys by time on this hardware.
 - Resolution queries must set `join_use_nulls = 1` or test for the empty string.
-- A local database migrated before the sort-key change must be reset once (`reset`): `0001_events.sql` changed before release, so its recorded checksum no longer matches. The same holds for a database migrated before `environment` was added to the identity objects (`0002` to `0005`).
+- A local database migrated before the sort-key change must be reset once (`reset`): `0001_events.sql` changed before release, so its recorded checksum no longer matches. The same holds for a database migrated before `environment` was added to the identity objects (`0002` to `0005`). Ingest answers 503 until it is, since the identity tables and view there have no `environment` column.
 - Open follow-ups:
   - Run the benchmark at 1B rows (optional).
   - Re-run the key and partition timings on quieter, larger hardware, to see whether the read-volume advantage of the key turns into time.

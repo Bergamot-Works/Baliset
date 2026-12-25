@@ -28,6 +28,9 @@ export const TABLE_NAMES = Object.keys(ENGINES)
 // The records, and the objects that are what they should be. A cluster has
 // Replicated or Shared forms of the engines. The materialized view has to read
 // events and write identity_links of this database, or no links are made.
+// The identity objects have to have environments, which 0002 to 0005 did not at
+// first: such a database records the same names, and would share links between
+// them.
 const PRESENT = `SELECT name FROM schema_migrations
   UNION ALL
   SELECT name FROM system.tables
@@ -36,11 +39,15 @@ const PRESENT = `SELECT name FROM schema_migrations
       ${Object.entries(ENGINES)
         .map(([name, engine]) => `('${name}', '${engine}')`)
         .join(", ")})
+    AND (name NOT IN ('identity_links', 'identity_mapping', 'identity_overrides')
+      OR name IN (
+        SELECT table FROM system.columns
+        WHERE database = currentDatabase() AND name = 'environment'))
     AND (name != 'identity_links_mv'
       OR match(create_table_query,
-        concat(' TO \`?', currentDatabase(), '\`?\\.identity_links '))
+        concat(' TO \`?', regexpQuoteMeta(currentDatabase()), '\`?\\.identity_links '))
       AND match(create_table_query,
-        concat(' FROM \`?', currentDatabase(), '\`?\\.events([ )]|$)')))`
+        concat(' FROM \`?', regexpQuoteMeta(currentDatabase()), '\`?\\.events([ )]|$)')))`
 
 const UNKNOWN_TABLE = "60"
 

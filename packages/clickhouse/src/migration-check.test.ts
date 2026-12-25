@@ -179,6 +179,47 @@ describe.skipIf(!adminUrl)("allMigrationsApplied", () => {
     }
   })
 
+  // The identity objects as they were before environments: the records and the
+  // engines are the same, but links would be shared between environments.
+  it.each([
+    [
+      "identity_links",
+      "CREATE TABLE identity_links (project_id UUID, anonymous_id String COMMENT 'no `environment` yet') ENGINE = AggregatingMergeTree ORDER BY (project_id, anonymous_id)",
+    ],
+    [
+      "identity_overrides",
+      "CREATE TABLE identity_overrides (project_id UUID) ENGINE = MergeTree ORDER BY tuple()",
+    ],
+    [
+      "identity_mapping",
+      "CREATE VIEW identity_mapping AS SELECT project_id FROM identity_links",
+    ],
+  ])("is false when %s has no environment column", async (name, query) => {
+    temp = await withTempDatabase()
+    await temp.client.command({ query: `DROP TABLE ${name}` })
+    await temp.client.command({ query })
+    expect(await allMigrationsApplied(temp.client)).toBe(false)
+  })
+
+  // The name goes into the patterns that match the view.
+  it("is true in a database whose name has pattern characters", async () => {
+    const name = `baliset_test_a+(b)_${process.pid}`
+    const url = new URL(adminUrl!)
+    const admin = createClickHouse(adminUrl!)
+    url.pathname = `/${name}`
+    await admin.command({ query: `CREATE DATABASE \`${name}\`` })
+    const client = createClickHouse(url.toString())
+
+    try {
+      await migrateToLatest(client)
+      expect(await allMigrationsApplied(client)).toBe(true)
+    } finally {
+      await client.close()
+      await admin.command({ query: `DROP DATABASE \`${name}\`` })
+      await admin.close()
+    }
+  })
+
   it("throws when the signal is already aborted", async () => {
     temp = await withTempDatabase()
     const abort_signal = AbortSignal.abort()
