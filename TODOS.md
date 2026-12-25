@@ -52,16 +52,16 @@
 **Priority:** P2
 **Depends on:** The batch ingest endpoint (#23).
 
-### Ingest memory under large batches
+### Ingest memory outside the batch limit
 
-**What:** Measure what a batch costs in memory, then lower the 200 MiB limit or reject earlier, and set the memory a replica needs.
+**What:** Bound the memory of bodies still uploading, and say in the deployment docs what a replica needs.
 
-**Why:** With 300 batches of 949 KiB at once, the process reached 1,074 MiB with ClickHouse healthy and 1,651 MiB with ClickHouse not answering. A replica with less memory can be killed before the limit refuses anything.
+**Why:** The limit counts batches from when the body has arrived. With 300 batches of 949 KiB at once and a 32 MiB limit, the process still reached 785 MiB with the default heap, and about 500 MiB with a heap limit of 256 or 512 MiB.
 
-**Context:** `MAX_BYTES_IN_PROGRESS` in `apps/ingest/src/batch-route.ts` counts body bytes, not the parsed objects built from them. Measured on macOS with no memory limit on the process.
+**Context:** `MAX_BYTES_IN_PROGRESS` in `apps/ingest/src/batch-route.ts`. Measured on macOS, one run each, with `--max-old-space-size` standing in for a container limit.
 
 **Effort:** S
-**Priority:** P2
+**Priority:** P3
 
 ### Create API keys without a repository checkout
 

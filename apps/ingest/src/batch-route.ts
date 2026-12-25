@@ -19,8 +19,10 @@ const MAX_BODY_BYTES = 1024 * 1024
 const MAX_EVENTS = 500
 const RETRY_AFTER_SECONDS = 5
 // Batches are held in memory until ClickHouse has written them, so this bounds
-// their bodies. Uploads are not counted, so slow ones cannot use up the room.
-const MAX_BYTES_IN_PROGRESS = 200 * MAX_BODY_BYTES
+// their bodies. A batch takes about five times its body: with 200 MiB a process
+// reached 1.4 GiB, and with 64 MiB it ran out of a 256 MiB heap. Uploads are not
+// counted, so slow ones cannot use up the room.
+const MAX_BYTES_IN_PROGRESS = 32 * MAX_BODY_BYTES
 // What a request takes besides its body, so that small ones are bounded too.
 const MIN_BATCH_BYTES = 16 * 1024
 // All that Node can receive, to refuse with 405. OPTIONS is CORS's, HEAD comes
@@ -252,25 +254,34 @@ export async function batchRoute(
     handler: async () => {},
   })
 
-  app.post("/", options, async (request, reply) => {
+  // Apart from the handler, so that nothing there holds on to the parsed body:
+  // it takes as much memory as the checked events, until the batch is written.
+  function takeBatch(request: FastifyRequest, bytes: number) {
     const body = Batch.safeParse(request.body)
+
+    request.body = undefined
 
     if (!body.success) throw new BatchError("invalid_body")
     if (body.data.events.length > MAX_EVENTS) {
       throw new BatchError("too_many_events")
     }
-
-    const bytes = Math.max(
-      request.getDecorator<number>(BODY_BYTES),
-      MIN_BATCH_BYTES,
-    )
-
     if (bytesInProgress + bytes > maxBytesInProgress) {
       throw new BatchError("unavailable")
     }
 
-    // Before the wait below, which must not move an event out of the window.
-    const receivedAt = new Date()
+    // Taken before any wait, which must not move an event out of the window.
+    return checkBatch(body.data.events, {
+      ...request.getDecorator<KeyAccess>(ACCESS),
+      receivedAt: new Date(),
+    })
+  }
+
+  app.post("/", options, async (request, reply) => {
+    const bytes = Math.max(
+      request.getDecorator<number>(BODY_BYTES),
+      MIN_BATCH_BYTES,
+    )
+    const { events, indexes, rejected } = takeBatch(request, bytes)
 
     // Counted from here: the batch stays in memory until it is written.
     bytesInProgress += bytes
@@ -280,10 +291,6 @@ export async function batchRoute(
       await requireAccess(request)
       await checkReady()
 
-      const { events, indexes, rejected } = checkBatch(body.data.events, {
-        ...request.getDecorator<KeyAccess>(ACCESS),
-        receivedAt,
-      })
       const refused = await writer.write(events).catch((error: unknown) => {
         // Anything else is a bug.
         if (error instanceof EventWriteError) return unavailable(error)

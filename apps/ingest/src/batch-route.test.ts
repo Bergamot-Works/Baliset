@@ -681,6 +681,20 @@ describe("POST /events with stubbed stores", () => {
       expect(new Set(statuses)).toEqual(new Set([200]))
     }, 20_000)
 
+    it("holds 32 MiB of bodies by default", async () => {
+      const finish = heldWrites()
+      const send = () => app.inject(post(key, body(MiB)))
+      const held = Array.from({ length: 32 }, send)
+
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(32), 10_000)
+      expect((await send()).statusCode).toBe(503)
+      finish()
+
+      const statuses = (await Promise.all(held)).map((r) => r.statusCode)
+
+      expect(new Set(statuses)).toEqual(new Set([200]))
+    }, 20_000)
+
     it("counts a batch while its key is checked again", async () => {
       const server = await limited(16 * 1024)
       let finish = () => {}
