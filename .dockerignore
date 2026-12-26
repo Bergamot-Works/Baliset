@@ -10,6 +10,8 @@
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !apps/ingest
+!packages/clickhouse
+!packages/db
 !packages/schema
 **/node_modules
 **/.env*
@@ -17,3 +19,4 @@
 **/dist
 **/coverage
 **/.nx
+packages/clickhouse/bench/out

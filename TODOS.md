@@ -25,3 +25,52 @@
 **Effort:** M
 **Priority:** P3
 **Depends on:** A machine that is not shared with other workloads.
+
+## Ingest
+
+### Define what a resent event with another anonymous id means
+
+**What:** Decide what two events with the same id and different anonymous ids mean.
+
+**Why:** Events that collapse under `FINAL` can still leave two different identity links behind.
+
+**Context:** See `packages/clickhouse/sql/0003_identity_links_mv.sql`. Links are already separate per environment.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** The batch ingest endpoint (#23).
+
+### Rate limits and fair shares for ingest
+
+**What:** Limit requests per client or project.
+
+**Why:** A flood of made-up keys can fill the 10,000 places for key lookups, and one project's key can fill the room for batches. Both answer 503 to everyone else.
+
+**Context:** See `apps/ingest/src/keys.ts` and `batch-route.ts`, and ADR-0013.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** The batch ingest endpoint (#23).
+
+### Ingest memory outside the batch limit
+
+**What:** Bound the memory of bodies still uploading, and say in the deployment docs what a replica needs.
+
+**Why:** The limit counts batches from when the body has arrived. With 300 batches of 949 KiB at once and a 32 MiB limit, the process still reached 785 MiB with the default heap, and about 500 MiB with a heap limit of 256 or 512 MiB.
+
+**Context:** `MAX_BYTES_IN_PROGRESS` in `apps/ingest/src/batch-route.ts`. Measured on macOS, one run each, with `--max-old-space-size` standing in for a container limit.
+
+**Effort:** S
+**Priority:** P3
+
+### Create API keys without a repository checkout
+
+**What:** A way to create, list and revoke keys using only the ingest image or a management API.
+
+**Why:** The key tasks run through `mise`, so someone running only the container image cannot create a key.
+
+**Context:** `apps/ingest/Dockerfile` ships the bundle only. A management API is the likelier long-term home.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** The batch ingest endpoint (#23).

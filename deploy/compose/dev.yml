@@ -46,6 +46,10 @@ services:
     build:
       context: ../..
       dockerfile: apps/ingest/Dockerfile
+    # Without depends_on: the service starts, and answers /health, without them.
+    environment:
+      DATABASE_URL: postgres://baliset:baliset@postgres:5432/baliset
+      CLICKHOUSE_URL: http://baliset:baliset@clickhouse:8123/baliset
     ports:
       - "127.0.0.1:3001:3001"
 

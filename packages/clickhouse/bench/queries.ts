@@ -140,7 +140,8 @@ function filters(spec: QuerySpec, prefix: string): string {
 
 function columns(spec: QuerySpec): string[] {
   const cols = ["project_id"]
-  if (spec.environment !== null) cols.push("environment")
+  // The identity join needs it, whether or not it is filtered on.
+  if (spec.environment !== null || spec.identity) cols.push("environment")
   if (spec.kind === "retention") cols.push("distinct_id", "timestamp")
   if (spec.kind === "funnel")
     cols.push("distinct_id", "timestamp", "event_name")
@@ -165,7 +166,7 @@ function source(spec: QuerySpec, ctx: SqlContext): string {
 }
 
 function mappingSubquery(spec: QuerySpec, ctx: SqlContext): string {
-  return `(SELECT anonymous_id, distinct_id FROM ${q(ctx.database)}.identity_mapping_bench WHERE project_id = ${lit(spec.project)})`
+  return `(SELECT environment, anonymous_id, distinct_id FROM ${q(ctx.database)}.identity_mapping_bench WHERE project_id = ${lit(spec.project)})`
 }
 
 // Events resolved to a user id. Anonymous events carry distinct_id =
@@ -180,10 +181,10 @@ function funnelInner(spec: QuerySpec, ctx: SqlContext): string {
     return `SELECT e.distinct_id AS uid, ${ts} FROM ${from} WHERE ${where}`
   }
   if (ctx.joinForm === "dict") {
-    return `SELECT dictGetOrDefault(${lit(`${ctx.database}.identity_dict`)}, 'distinct_id', tuple(e.project_id, e.distinct_id), e.distinct_id) AS uid, ${ts} FROM ${from} WHERE ${where}`
+    return `SELECT dictGetOrDefault(${lit(`${ctx.database}.identity_dict`)}, 'distinct_id', tuple(e.project_id, e.environment, e.distinct_id), e.distinct_id) AS uid, ${ts} FROM ${from} WHERE ${where}`
   }
   const join = ctx.joinForm === "any_join" ? "ANY LEFT JOIN" : "LEFT JOIN"
-  return `SELECT coalesce(m.distinct_id, e.distinct_id) AS uid, ${ts} FROM ${from} ${join} ${mappingSubquery(spec, ctx)} AS m ON e.distinct_id = m.anonymous_id WHERE ${where}`
+  return `SELECT coalesce(m.distinct_id, e.distinct_id) AS uid, ${ts} FROM ${from} ${join} ${mappingSubquery(spec, ctx)} AS m ON e.environment = m.environment AND e.distinct_id = m.anonymous_id WHERE ${where}`
 }
 
 // final_nmp stops FINAL from merging rows across partitions. That is safe

@@ -107,7 +107,7 @@ describe("query building", () => {
     const join = sql("funnel3_env_identity", "none", "join")
     const any = sql("funnel3_env_identity", "none", "any_join")
     const dict = sql("funnel3_env_identity", "none", "dict")
-    expect(join).toContain(" LEFT JOIN (SELECT anonymous_id")
+    expect(join).toContain(" LEFT JOIN (SELECT environment, anonymous_id")
     expect(join).not.toContain("ANY LEFT JOIN")
     expect(any).toContain("ANY LEFT JOIN")
     for (const s of [join, any]) {

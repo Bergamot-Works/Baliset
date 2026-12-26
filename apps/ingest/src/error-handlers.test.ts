@@ -7,11 +7,14 @@ import { buildApp } from "./app"
 import { loadConfig } from "./config"
 import { handleClientError, handleError } from "./error-handlers"
 import { loggingOptions } from "./logging"
+import { UNREACHABLE_STORES } from "./test-utils"
 
 const MARKER = "secret-marker"
 
 describe("the status of a failed request", () => {
-  const app = buildApp(loadConfig({ LOG_LEVEL: "silent" }))
+  const app = buildApp(
+    loadConfig({ ...UNREACHABLE_STORES, LOG_LEVEL: "silent" }),
+  )
   const cases = [
     ["error.statusCode", { statusCode: 409, status: 410 }, 418, 409],
     ["error.status", { status: 410 }, 418, 410],
@@ -40,16 +43,25 @@ describe("the status of a failed request", () => {
       const response = await app.inject({ method: "GET", url: `/${index}` })
 
       expect(response.statusCode).toBe(expected)
-      expect(response.json()).toMatchObject({ statusCode: expected })
+      expect(response.json()).toMatchObject({ status: expected })
+      expect(response.headers["content-type"]).toMatch(
+        /^application\/problem\+json/,
+      )
       expect(response.body).not.toContain(MARKER)
     },
   )
 
   it("is also the status that is logged", () => {
     const info = vi.fn()
-    const reply = { statusCode: 418, code: vi.fn(), send: vi.fn() }
+    const reply = {
+      statusCode: 418,
+      code: vi.fn(),
+      send: vi.fn(),
+      type: vi.fn(),
+    }
 
     reply.code.mockReturnValue(reply)
+    reply.type.mockReturnValue(reply)
     const request = { log: { info }, raw: { socket: { destroyed: false } } }
 
     handleError(new Error(MARKER), request as never, reply as never)
@@ -64,10 +76,16 @@ describe("the status of a failed request", () => {
 describe("an error on a request the HTTP parser rejected", () => {
   function fail(statusCode: number, { rejected = true } = {}) {
     const log = { error: vi.fn(), info: vi.fn() }
-    const reply = { statusCode: 200, code: vi.fn(), send: vi.fn() }
+    const reply = {
+      statusCode: 200,
+      code: vi.fn(),
+      send: vi.fn(),
+      type: vi.fn(),
+    }
     const socket = { destroyed: false, writable: false, destroy: vi.fn() }
 
     reply.code.mockReturnValue(reply)
+    reply.type.mockReturnValue(reply)
 
     if (rejected) {
       handleClientError(
@@ -130,6 +148,9 @@ describe("handleClientError", () => {
       expect.stringMatching(/^HTTP\/1\.1 408 Request Timeout\r\n/),
     )
     expect(socket.write.mock.calls[0]![0]).not.toContain(MARKER)
+    expect(socket.write.mock.calls[0]![0]).toContain(
+      "Content-Type: application/problem+json\r\n",
+    )
     expect(socket.destroy).toHaveBeenCalled()
     expect(log.info).toHaveBeenCalledWith(
       { type: "Error", code: "ERR_HTTP_REQUEST_TIMEOUT", statusCode: 408 },

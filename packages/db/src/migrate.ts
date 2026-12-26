@@ -43,3 +43,8 @@ export async function migrationStatus<T>(
   const all = await createMigrator(db).getMigrations()
   return all.map((m) => ({ name: m.name, appliedAt: m.executedAt }))
 }
+
+/** Whether every migration of this build is applied. Reads only. */
+export async function allMigrationsApplied<T>(db: Kysely<T>): Promise<boolean> {
+  return (await migrationStatus(db)).every((m) => m.appliedAt !== undefined)
+}

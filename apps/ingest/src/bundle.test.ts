@@ -14,6 +14,9 @@ import { join, resolve } from "node:path"
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
+import { withTempDatabase } from "@baliset/clickhouse/testing"
+import { createApiKey } from "@baliset/db"
+import { withTempDatabase as withTempPostgres } from "@baliset/db/testing"
 import { MAX_EVENT_BYTES } from "@baliset/schema"
 
 import type { LogLine } from "./test-utils"
@@ -39,6 +42,10 @@ describe("the production bundle", () => {
       bundle({
         entry: "src/main.fixture.ts",
         outdir: join(root, "main-fixture"),
+      }),
+      bundle({
+        entry: "src/clickhouse.fixture.ts",
+        outdir: join(root, "clickhouse-fixture"),
       }),
     ])
   }, 60_000)
@@ -66,9 +73,9 @@ describe("the production bundle", () => {
 
   const started = ({ msg }: LogLine) => msg === "ingest started"
 
-  async function start(name = "main") {
+  async function start(name = "main", env: Record<string, string> = {}) {
     const port = await freePort()
-    const service = run(name, { LOG_LEVEL: "trace", PORT: port })
+    const service = run(name, { LOG_LEVEL: "trace", PORT: port, ...env })
     const line = await service.waitForLine(started)
 
     return { base: `http://127.0.0.1:${port}`, line, service }
@@ -178,6 +185,86 @@ describe("the production bundle", () => {
     30_000,
   )
 
+  it.skipIf(!process.env["CLICKHOUSE_URL"]).each([false, true])(
+    "knows the ClickHouse migrations without their files (migrated: %s)",
+    async (migrated) => {
+      const temp = await withTempDatabase({ migrate: migrated })
+
+      try {
+        const service = run("clickhouse-fixture", { CLICKHOUSE_URL: temp.url })
+
+        expect(await service.exited).toBe(0)
+        expect(service.lines()).toEqual([{ migrated }])
+      } finally {
+        await temp.dispose()
+      }
+    },
+    30_000,
+  )
+
+  it.skipIf(!process.env["CLICKHOUSE_URL"] || !process.env["DATABASE_URL"])(
+    "stores a batch through the bundled Postgres and ClickHouse clients",
+    async () => {
+      const postgres = await withTempPostgres()
+      const clickhouse = await withTempDatabase()
+
+      try {
+        const { key } = await createApiKey(postgres.db, {
+          project: "shop",
+          environment: "production",
+          name: "test",
+        })
+        const { base, service } = await start("main", {
+          CLICKHOUSE_URL: clickhouse.url,
+          DATABASE_URL: postgres.url,
+        })
+        expect((await fetch(`${base}/ready`)).status).toBe(200)
+
+        const response = await fetch(`${base}/events`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${key}`,
+            "content-type": "application/vnd.baliset.v1+json",
+          },
+          body: JSON.stringify({
+            events: [
+              {
+                event_id: "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+                event_name: MARKER,
+                timestamp: new Date().toISOString(),
+                distinct_id: "user_1",
+                properties: {},
+                context: {
+                  sdk: { name: "curl", version: "0" },
+                  platform: "server",
+                },
+              },
+            ],
+          }),
+        })
+
+        expect(await response.json()).toEqual({ accepted: 1, rejected: [] })
+
+        const rows = await clickhouse.client.query({
+          query: "SELECT event_name FROM events",
+          format: "JSONEachRow",
+        })
+
+        expect(await rows.json()).toEqual([{ event_name: MARKER }])
+
+        // The open connections do not keep it from stopping.
+        service.child.kill("SIGTERM")
+        expect(await service.exited).toBe(0)
+        expect(service.output()).not.toContain(MARKER)
+        expect(service.output()).not.toContain(key)
+      } finally {
+        await postgres.dispose()
+        await clickhouse.dispose()
+      }
+    },
+    60_000,
+  )
+
   it("ships the licenses of the bundled packages, not of our own", async () => {
     const notices = await readFile(
       join(root, "main", "THIRD_PARTY_NOTICES.txt"),
@@ -185,6 +272,9 @@ describe("the production bundle", () => {
     )
 
     expect(notices).toMatch(/^fastify@\d+\.\d+\.\d+ \(MIT\)$/m)
+    expect(notices).toMatch(/^pg@\d+\.\d+\.\d+ \(MIT\)$/m)
+    expect(notices).toMatch(/^@clickhouse\/client@.* \(Apache-2\.0\)$/m)
+    expect(notices).toMatch(/^@fastify\/cors@.* \(MIT\)$/m)
     expect(notices).toMatch(/^zod@\d+\.\d+\.\d+ \(MIT\)$/m)
     expect(notices).toContain("Copyright (c) 2016-present The Fastify team")
     // Ships no license file, so its declared license and author are listed.

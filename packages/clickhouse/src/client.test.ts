@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { createClickHouse, redactUrl, requireClickHouseUrl } from "./client"
 import { type TempDatabase, withTempDatabase } from "./testing"
@@ -50,11 +53,99 @@ describe("redactUrl", () => {
   })
 })
 
+describe("createClickHouse options", () => {
+  it("stops waiting after requestTimeoutMs", async () => {
+    const server = createServer(() => undefined)
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const { port } = server.address() as AddressInfo
+    const client = createClickHouse(`http://127.0.0.1:${port}`, {
+      logging: false,
+      requestTimeoutMs: 100,
+    })
+    try {
+      await expect(client.command({ query: "SELECT 1" })).rejects.toThrow(
+        /timeout/i,
+      )
+    } finally {
+      await client.close()
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
+  it.each([
+    ["10 by default", undefined, "", 10],
+    ["maxOpenConnections", 15, "", 15],
+    ["max_open_connections in the URL", 15, "?max_open_connections=12", 12],
+  ])(
+    "limits concurrent inserts to %s",
+    async (_name, maxOpenConnections, query, limit) => {
+      let open = 0
+      let most = 0
+      const server = createServer((request, response) => {
+        most = Math.max(most, ++open)
+        request.resume()
+        setTimeout(() => {
+          open--
+          response.end()
+        }, 200)
+      })
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      )
+      const { port } = server.address() as AddressInfo
+      const client = createClickHouse(`http://127.0.0.1:${port}/${query}`, {
+        logging: false,
+        maxOpenConnections,
+      })
+      try {
+        await Promise.all(
+          Array.from({ length: 20 }, () =>
+            client.insert({
+              table: "t",
+              values: [{ a: 1 }],
+              format: "JSONEachRow",
+            }),
+          ),
+        )
+        expect(most).toBe(limit)
+      } finally {
+        await client.close()
+        server.closeAllConnections()
+        server.close()
+      }
+    },
+  )
+
+  // The client logs a failed insert with its data at the default level.
+  it("prints nothing with logging off, even if the URL sets a level", async () => {
+    const spies = (["debug", "error", "info", "log", "warn"] as const).map(
+      (method) => vi.spyOn(console, method).mockImplementation(() => undefined),
+    )
+    try {
+      const client = createClickHouse("http://127.0.0.1:1/x?log_level=TRACE", {
+        logging: false,
+      })
+      await expect(
+        client.insert({
+          table: "t",
+          values: [{ a: "secret-marker" }],
+          format: "JSONEachRow",
+        }),
+      ).rejects.toThrow()
+      await client.close()
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled()
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+  })
+})
+
 describe.skipIf(!adminUrl)("clickhouse client and temp database", () => {
   let temp: TempDatabase | undefined
 
   beforeAll(async () => {
-    temp = await withTempDatabase()
+    temp = await withTempDatabase({ migrate: false })
   })
   afterAll(async () => {
     await temp?.dispose()
@@ -116,7 +207,7 @@ describe.skipIf(!adminUrl)("clickhouse client and temp database", () => {
   })
 
   it("drops the database on dispose", async () => {
-    const own = await withTempDatabase()
+    const own = await withTempDatabase({ migrate: false })
     const admin = createClickHouse(adminUrl ?? "")
     try {
       const exists = async () => {

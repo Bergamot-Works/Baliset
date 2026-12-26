@@ -1,4 +1,4 @@
-import type { EventRow } from "../src/test-utils"
+import type { EventRow } from "../src/event-writer"
 import type { QueryResult, QuerySpec, RetentionRow, TrendRow } from "./queries"
 
 import {
@@ -46,11 +46,11 @@ function dayText(day: number): string {
 }
 
 // First link wins (earliest first_linked_at, ties to the smaller distinct_id)
-// per (project, anonymous_id), as in sql/0005_identity_mapping_view.sql.
+// per (project, environment, anonymous_id), as in sql/0005_identity_mapping_view.sql.
 function resolver(links: LinkRow[]): (e: EventRow) => string {
   const winners = new Map<string, LinkRow>()
   for (const l of links) {
-    const key = `${l.project_id}|${l.anonymous_id}`
+    const key = JSON.stringify([l.project_id, l.environment, l.anonymous_id])
     const cur = winners.get(key)
     if (
       !cur ||
@@ -61,8 +61,8 @@ function resolver(links: LinkRow[]): (e: EventRow) => string {
       winners.set(key, l)
   }
   return (e) =>
-    winners.get(`${e.project_id}|${e.distinct_id}`)?.distinct_id ??
-    e.distinct_id
+    winners.get(JSON.stringify([e.project_id, e.environment, e.distinct_id]))
+      ?.distinct_id ?? e.distinct_id
 }
 
 function funnel(data: OracleData, spec: QuerySpec): number[] {

@@ -105,8 +105,8 @@ describe("logs over a real socket at LOG_LEVEL=trace", () => {
 
     expect(response.status).toBe(status)
     expect(JSON.parse(text)).toEqual({
-      error: response.statusText,
-      statusCode: status,
+      title: response.statusText,
+      status: status,
     })
     expect(find(lines, "request failed")).toMatchObject({
       level: 30,
@@ -123,7 +123,7 @@ describe("logs over a real socket at LOG_LEVEL=trace", () => {
     const lines = await linesUntil("request completed")
 
     expect(response.status).toBe(404)
-    expect(JSON.parse(text)).toEqual({ error: "Not Found", statusCode: 404 })
+    expect(JSON.parse(text)).toEqual({ title: "Not Found", status: 404 })
     expect(find(lines, "route not found")).toMatchObject({ statusCode: 404 })
     expectPrivate(lines)
   })
@@ -152,8 +152,8 @@ describe("logs over a real socket at LOG_LEVEL=trace", () => {
 
     expect(response.status).toBe(500)
     expect(JSON.parse(text)).toEqual({
-      error: "Internal Server Error",
-      statusCode: 500,
+      title: "Internal Server Error",
+      status: 500,
     })
     expect(line).toMatchObject({
       level: 50,
@@ -205,7 +205,7 @@ describe("logs over a real socket at LOG_LEVEL=trace", () => {
     const [head, body] = response.split("\r\n\r\n")
 
     expect(head).toContain(`HTTP/1.1 ${status} ${reason}\r\n`)
-    expect(JSON.parse(body!)).toEqual({ error: reason, statusCode: status })
+    expect(JSON.parse(body!)).toEqual({ title: reason, status })
     expect(find(lines, "client error")).toMatchObject({
       level: 30,
       type: "Error",

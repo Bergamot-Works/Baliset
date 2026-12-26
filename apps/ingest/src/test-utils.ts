@@ -1,10 +1,20 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createServer } from "node:net"
 import { fileURLToPath } from "node:url"
 
+import { migrationNames, TABLE_NAMES } from "@baliset/clickhouse"
+
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
+
+/** Stores that refuse every connection. Tests that need real ones say so. */
+export const UNREACHABLE_STORES = {
+  CLICKHOUSE_URL: "http://127.0.0.1:1",
+  DATABASE_URL: "postgres://127.0.0.1:1/baliset",
+}
 
 export interface LogLine {
   [key: string]: unknown
@@ -23,6 +33,44 @@ export async function freePort() {
   await once(server, "close")
 
   return String(port)
+}
+
+/**
+ * A ClickHouse that says it has every migration, and leaves each insert to
+ * `insert`.
+ */
+export async function stubClickHouse(
+  insert: (request: IncomingMessage, response: ServerResponse) => void,
+) {
+  const server = createHttpServer((request, response) => {
+    let body = ""
+
+    request.setEncoding("utf8").on("data", (chunk) => (body += chunk))
+    request.on("end", () => {
+      if (!body.includes("FROM schema_migrations")) {
+        insert(request, response)
+        return
+      }
+
+      response.end(
+        [...migrationNames(), ...TABLE_NAMES]
+          .map((name) => `${JSON.stringify({ name })}\n`)
+          .join(""),
+      )
+    })
+  }).listen(0, "127.0.0.1")
+
+  await once(server, "listening")
+
+  const { port } = server.address() as AddressInfo
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close() {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
 }
 
 /**
@@ -56,7 +104,7 @@ export function startNode(
 ) {
   const child = spawn(process.execPath, args, {
     cwd: options.cwd,
-    env: { ...process.env, ...options.env },
+    env: { ...process.env, ...UNREACHABLE_STORES, ...options.env },
   })
   let stdout = ""
   let stderr = ""
