@@ -34,7 +34,30 @@ The body is a strict object, `events` alone, with 1 to 500 events and at most 1 
 
 `POST` is the only method. Every other one gets 405 with `Allow: POST`, without a key, except `OPTIONS`, which is answered for CORS with 204. `CONNECT` and methods unknown to the HTTP parser never reach the route.
 
-A `POST` is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the `Accept` header, the wrapper, the event count, room for the batch (see Storage), the key again, the gate again. The gate and the key are first checked before the body is read.
+A `POST` is checked in this order: the readiness gate (below), the key, the content encoding and a missing content type, the media type and body size, the JSON, the `Accept` header, the wrapper, the event count, room for the batch (see Storage), the key again, the gate again, the plan lookup (see Tracking-plan cache). The gate and the key are first checked before the body is read.
+
+### Tracking-plan cache
+
+Ingest resolves a project's current published plan once per batch, after the API key
+is authenticated and before the event batch is checked. Only a cold or expired cache
+entry queries Postgres, and never once per event.
+
+The plan cache keeps at most 10,000 projects and 64 MiB of serialized snapshots.
+A successful entry expires after 60 seconds, counted from the start of its lookup,
+so a newly published plan applies within 60 seconds. A cold miss or expired entry
+requires a successful Postgres lookup; ingest does not serve an expired plan during
+a Postgres outage. Failed lookups are cooled down for 5 seconds per project to avoid
+repeated database attempts. Concurrent requests for the same project share one
+lookup.
+
+Malformed database snapshots and snapshots larger than the cache budget are
+project-level lookup failures. They produce 503 with `Retry-After: 5`, without
+including snapshot contents in logs or responses. A project with no published plan
+is cached as no plan. The cache loads the snapshot but does not validate events or
+assign a `plan_version`: events are still stored as unplanned, with `plan_version`
+null, until validation uses the snapshot. The project setting `unplanned_mode`
+(ADR-0002) has no storage yet, so the cache does not hold it; reading it is
+deferred until that storage exists.
 
 ### Versioning
 
@@ -129,7 +152,7 @@ For `/events`: any origin, method `POST`, request headers `Accept`, `Authorizati
 
 | Call                                        | Deadline        | On expiry                                                           |
 | ------------------------------------------- | --------------- | ------------------------------------------------------------------- |
-| Postgres connection, and key lookup         | 2 seconds each  | 503, nothing written                                                |
+| Postgres connection, and key or plan lookup | 2 seconds each  | 503, nothing written                                                |
 | ClickHouse insert, including the safety net | 6 seconds total | 503; the outcome is unknown, and resending unchanged events dedupes |
 | `GET /ready`, per store                     | 2 seconds       | 503                                                                 |
 

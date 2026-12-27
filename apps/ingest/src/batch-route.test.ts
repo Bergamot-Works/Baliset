@@ -29,6 +29,7 @@ import {
 } from "@baliset/db/testing"
 
 import type { KeyStore } from "./keys"
+import type { PlanStore } from "./plans"
 
 import { buildApp } from "./app"
 import { batchRoute } from "./batch-route"
@@ -40,6 +41,18 @@ const MIB = 1024 * 1024
 const access = {
   projectId: "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
   environment: "production",
+}
+const plan = {
+  version: 3,
+  published_at: "2026-06-15T12:00:00.000Z",
+  published_by: "maintainer",
+  events: [
+    {
+      name: "checkout_started",
+      mode: "reject" as const,
+      properties: [],
+    },
+  ],
 }
 
 // UUID version 7 with random contents: ADR-0008 dedupes on it.
@@ -83,6 +96,7 @@ const unavailable = {
 
 describe("POST /events with stubbed stores", () => {
   const find = vi.fn<KeyStore["find"]>()
+  const findPlan = vi.fn<PlanStore["find"]>()
   const write = vi.fn<EventWriter["write"]>()
   const ready = vi.fn<() => Promise<boolean>>()
   const key = generateApiKey()
@@ -92,6 +106,7 @@ describe("POST /events with stubbed stores", () => {
     app = Fastify()
     await app.register(batchRoute, {
       keys: { find },
+      plans: { find: findPlan },
       prefix: "/events",
       ready,
       writer: { write },
@@ -100,8 +115,42 @@ describe("POST /events with stubbed stores", () => {
   afterAll(() => app.close())
   beforeEach(() => {
     find.mockReset().mockResolvedValue(access)
+    findPlan.mockReset().mockResolvedValue(null)
     write.mockReset().mockResolvedValue([])
     ready.mockReset().mockResolvedValue(true)
+  })
+
+  it("looks up a plan once without assigning a version before validation", async () => {
+    findPlan.mockResolvedValue(plan)
+
+    const response = await app.inject(post(key, { events: [event()] }))
+
+    expect(response.statusCode).toBe(200)
+    expect(findPlan).toHaveBeenCalledTimes(1)
+    expect(findPlan).toHaveBeenCalledWith(access.projectId)
+    expect(write).toHaveBeenCalledWith([
+      expect.objectContaining({ plan_version: null }),
+    ])
+  })
+
+  it("answers 503 when the plan lookup fails", async () => {
+    findPlan.mockRejectedValue(new Error("postgres down"))
+
+    const response = await app.inject(post(key, { events: [event()] }))
+
+    expect(response.statusCode).toBe(503)
+    expect(response.headers["retry-after"]).toBe("5")
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("validates the batch body before looking up a plan", async () => {
+    findPlan.mockRejectedValue(new Error("postgres down"))
+
+    const response = await app.inject(post(key, { wrong: [] }))
+
+    expect(response.statusCode).toBe(400)
+    expect(findPlan).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
   })
 
   it("answers 503 to every batch while the stores are not ready", async () => {

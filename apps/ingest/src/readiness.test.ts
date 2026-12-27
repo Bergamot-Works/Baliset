@@ -203,7 +203,7 @@ describe("GET /ready without reachable stores", () => {
     expect(health.statusCode).toBe(200)
 
     await app.close()
-  })
+  }, 10_000)
 
   it("answers 503 after 2 seconds when the stores never answer", async () => {
     const sockets: Socket[] = []

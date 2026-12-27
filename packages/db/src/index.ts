@@ -14,4 +14,5 @@ export {
   migrateToLatest,
   migrationStatus,
 } from "./migrate"
+export { findTrackingPlan } from "./tracking-plans"
 export type * from "./types.generated"

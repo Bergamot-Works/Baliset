@@ -103,7 +103,11 @@ export function checkBatch(
     receivedAt,
     projectId,
     environment,
-  }: { receivedAt: Date; projectId: string; environment: string },
+  }: {
+    receivedAt: Date
+    projectId: string
+    environment: string
+  },
 ): CheckedBatch {
   const batch: CheckedBatch = { events: [], indexes: [], rejected: [] }
   const received_at = receivedAt.toISOString()

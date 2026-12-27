@@ -8,6 +8,7 @@ import { EventWriteError, type EventWriter } from "@baliset/clickhouse"
 
 import type { Rejection } from "./check-batch"
 import type { KeyAccess, KeyStore } from "./keys"
+import type { PlanStore } from "./plans"
 
 import { checkBatch } from "./check-batch"
 import { answerError } from "./error-handlers"
@@ -140,6 +141,8 @@ const BODY_BYTES = "bodyBytes"
 
 interface BatchRouteOptions {
   keys: KeyStore
+  /** Resolves the project plan once for each request. */
+  plans?: PlanStore
   /** Bytes of request bodies that are checked or written at once. */
   maxBytesInProgress?: number
   /** Whether the stores can take events. Until then, every batch gets 503. */
@@ -152,6 +155,7 @@ export async function batchRoute(
   app: FastifyInstance,
   {
     keys,
+    plans,
     maxBytesInProgress = MAX_BYTES_IN_PROGRESS,
     ready,
     writer,
@@ -222,6 +226,13 @@ export async function batchRoute(
     }
   }
 
+  async function checkPlan(request: FastifyRequest) {
+    if (!plans) return null
+
+    const { projectId } = request.getDecorator<KeyAccess>(ACCESS)
+    return plans.find(projectId).catch(unavailable)
+  }
+
   // Not before the body is read, so that an unknown version gets 415 first.
   async function checkAccept(request: FastifyRequest) {
     if (!acceptsAnswer(request.headers.accept)) {
@@ -270,10 +281,10 @@ export async function batchRoute(
     }
 
     // Taken before any wait, which must not move an event out of the window.
-    return checkBatch(body.data.events, {
-      ...request.getDecorator<KeyAccess>(ACCESS),
+    return {
+      inputs: body.data.events,
       receivedAt: new Date(),
-    })
+    }
   }
 
   app.post("/", options, async (request, reply) => {
@@ -281,7 +292,7 @@ export async function batchRoute(
       request.getDecorator<number>(BODY_BYTES),
       MIN_BATCH_BYTES,
     )
-    const { events, indexes, rejected } = takeBatch(request, bytes)
+    const { inputs, receivedAt } = takeBatch(request, bytes)
 
     // Counted from here: the batch stays in memory until it is written.
     bytesInProgress += bytes
@@ -290,6 +301,12 @@ export async function batchRoute(
       // The key and the gate again: the body can have taken a while to arrive.
       await requireAccess(request)
       await checkReady()
+
+      await checkPlan(request)
+      const { events, indexes, rejected } = checkBatch(inputs, {
+        ...request.getDecorator<KeyAccess>(ACCESS),
+        receivedAt,
+      })
 
       const refused = await writer.write(events).catch((error: unknown) => {
         // Anything else is a bug.
