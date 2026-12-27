@@ -9,6 +9,7 @@ import {
 import {
   createDb,
   findApiKeys,
+  findTrackingPlan,
   allMigrationsApplied as postgresMigrated,
 } from "@baliset/db"
 
@@ -22,6 +23,7 @@ import {
 } from "./error-handlers"
 import { createKeyStore } from "./keys"
 import { loggingOptions } from "./logging"
+import { createPlanStore } from "./plans"
 import { createReadiness } from "./readiness"
 
 // How long a client has to send a whole request. Fastify's default is no limit.
@@ -139,6 +141,7 @@ export function buildApp(
 
   void app.register(batchRoute, {
     keys: createKeyStore((keys) => findApiKeys(db, keys)),
+    plans: createPlanStore((projectId) => findTrackingPlan(db, projectId)),
     prefix: "/events",
     ready: readiness.isOpen,
     writer: createEventWriter(clickhouse),
