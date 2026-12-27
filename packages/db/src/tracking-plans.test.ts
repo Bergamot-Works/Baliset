@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createApiKey } from "./api-keys"
+import { createMigrator, migrateToLatest } from "./migrate"
 import { type TempDatabase, withTempDatabase } from "./testing"
 import { findTrackingPlan } from "./tracking-plans"
 
@@ -14,7 +15,9 @@ describe.skipIf(!process.env["DATABASE_URL"])(
     })
     afterEach(() => temp.dispose())
 
-    it("loads no plan until a snapshot is published", async () => {
+    it("defaults existing projects to allow and constrains updates", async () => {
+      const result = await createMigrator(temp.db).migrateTo("0007-plugins")
+      expect(result.error).toBeUndefined()
       const { id: projectId } = await temp.db
         .insertInto("projects")
         .values({
@@ -30,16 +33,68 @@ describe.skipIf(!process.env["DATABASE_URL"])(
         .returning("id")
         .executeTakeFirstOrThrow()
 
-      expect(await findTrackingPlan(temp.db, projectId)).toBeNull()
+      await migrateToLatest(temp.db)
+      expect(await findTrackingPlan(temp.db, projectId)).toEqual({
+        settings: { unplanned_mode: "allow" },
+        snapshot: null,
+      })
+      await expect(
+        temp.db
+          .updateTable("projects")
+          .set({ unplanned_mode: "invalid" })
+          .where("id", "=", projectId)
+          .execute(),
+      ).rejects.toMatchObject({ code: "23514" })
     })
 
-    it("loads the current published snapshot", async () => {
-      const { key } = await createApiKey(temp.db, {
+    it("fails closed for a missing project or broken publication", async () => {
+      await createApiKey(temp.db, {
         project: "shop",
         environment: "production",
         name: "test",
       })
-      void key
+      await expect(
+        findTrackingPlan(temp.db, "00000000-0000-0000-0000-000000000000"),
+      ).rejects.toThrow()
+      await temp.db.transaction().execute(async (trx) => {
+        const project = await trx
+          .selectFrom("projects")
+          .selectAll()
+          .where("slug", "=", "shop")
+          .executeTakeFirstOrThrow()
+        await trx
+          .insertInto("tracking_plans")
+          .values({
+            project_id: project.id,
+            organization_id: project.organization_id,
+            current_version: 1,
+          })
+          .execute()
+        await expect(findTrackingPlan(trx, project.id)).rejects.toThrow()
+        await trx
+          .updateTable("tracking_plans")
+          .set({ current_version: null })
+          .execute()
+      })
+    })
+
+    it("loads the current published snapshot", async () => {
+      await createApiKey(temp.db, {
+        project: "shop",
+        environment: "production",
+        name: "test",
+      })
+      await createApiKey(temp.db, {
+        project: "other",
+        environment: "production",
+        name: "test",
+      })
+      const other = await temp.db
+        .updateTable("projects")
+        .set({ unplanned_mode: "reject" })
+        .where("slug", "=", "other")
+        .returning("id")
+        .executeTakeFirstOrThrow()
 
       const project = await temp.db
         .selectFrom("projects")
@@ -89,8 +144,12 @@ describe.skipIf(!process.env["DATABASE_URL"])(
           .execute()
       })
 
+      expect(await findTrackingPlan(temp.db, other.id)).toEqual({
+        settings: { unplanned_mode: "reject" },
+        snapshot: null,
+      })
       expect(await findTrackingPlan(temp.db, project.id)).toMatchObject({
-        version: 3,
+        snapshot: { version: 3 },
       })
     })
   },

@@ -27,6 +27,7 @@ import {
   type TempDatabase as TempPostgres,
   withTempDatabase as withTempPostgres,
 } from "@baliset/db/testing"
+import { compilePlan } from "@baliset/schema"
 
 import type { KeyStore } from "./keys"
 import type { PlanStore } from "./plans"
@@ -115,13 +116,15 @@ describe("POST /events with stubbed stores", () => {
   afterAll(() => app.close())
   beforeEach(() => {
     find.mockReset().mockResolvedValue(access)
-    findPlan.mockReset().mockResolvedValue(null)
+    findPlan
+      .mockReset()
+      .mockResolvedValue(compilePlan({ unplanned_mode: "allow" }, null))
     write.mockReset().mockResolvedValue([])
     ready.mockReset().mockResolvedValue(true)
   })
 
   it("looks up a plan once without assigning a version before validation", async () => {
-    findPlan.mockResolvedValue(plan)
+    findPlan.mockResolvedValue(compilePlan({ unplanned_mode: "allow" }, plan))
 
     const response = await app.inject(post(key, { events: [event()] }))
 

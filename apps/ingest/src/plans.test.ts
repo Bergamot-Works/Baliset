@@ -20,20 +20,31 @@ const snapshot = (version: number = 1) => ({
   ],
 })
 
+const policy = (version = 1) => ({
+  settings: { unplanned_mode: "allow" },
+  snapshot: snapshot(version),
+})
+
 describe("createPlanStore", () => {
   it("caches a published plan for less than 60 seconds", async () => {
     let now = 1_000
-    const lookup = vi.fn(async () => snapshot())
+    const lookup = vi.fn(async () => policy())
     const plans = createPlanStore(lookup, { now: () => now })
 
-    expect(await plans.find("project-a")).toEqual(snapshot())
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(1)
     now += 59_999
-    expect(await plans.find("project-a")).toEqual(snapshot())
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(1)
     expect(lookup).toHaveBeenCalledTimes(1)
 
     now += 2_001
-    lookup.mockResolvedValue(snapshot(2))
-    expect(await plans.find("project-a")).toEqual(snapshot(2))
+    lookup.mockResolvedValue(policy(2))
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(2)
     expect(lookup).toHaveBeenCalledTimes(2)
   })
 
@@ -41,26 +52,35 @@ describe("createPlanStore", () => {
     let now = 1_000
     const lookup = vi.fn(async () => {
       now += 40_000
-      return snapshot()
+      return policy()
     })
     const plans = createPlanStore(lookup, { now: () => now, ttlMs: 60_000 })
 
-    expect(await plans.find("project-a")).toEqual(snapshot())
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(1)
     now += 19_000
-    expect(await plans.find("project-a")).toEqual(snapshot())
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(1)
     expect(lookup).toHaveBeenCalledTimes(1)
 
     now += 2_001
-    lookup.mockResolvedValue(snapshot(2))
-    expect(await plans.find("project-a")).toEqual(snapshot(2))
+    lookup.mockResolvedValue(policy(2))
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(2)
   })
 
   it("caches no-plan results", async () => {
-    const lookup = vi.fn(async () => null)
+    const lookup = vi.fn(async () => ({
+      settings: { unplanned_mode: "reject" },
+      snapshot: null,
+    }))
     const plans = createPlanStore(lookup)
 
-    expect(await plans.find("project-a")).toBeNull()
-    expect(await plans.find("project-a")).toBeNull()
+    expect((await plans.find("project-a"))("unknown", {}).mode).toBe("reject")
+    expect((await plans.find("project-a"))("unknown", {}).mode).toBe("reject")
     expect(lookup).toHaveBeenCalledTimes(1)
   })
 
@@ -69,7 +89,7 @@ describe("createPlanStore", () => {
     const lookup = vi.fn(
       () =>
         new Promise((resolve) => {
-          finish = () => resolve(snapshot())
+          finish = () => resolve(policy())
         }),
     )
     const plans = createPlanStore(lookup)
@@ -79,21 +99,20 @@ describe("createPlanStore", () => {
     expect(lookup).toHaveBeenCalledTimes(1)
 
     finish()
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      snapshot(),
-      snapshot(),
-    ])
+    expect(await first).toBe(await second)
   })
 
   it("fails cold lookups and does not use stale entries after TTL expiry", async () => {
     let now = 1_000
     const lookup = vi
       .fn()
-      .mockResolvedValueOnce(snapshot())
+      .mockResolvedValueOnce(policy())
       .mockRejectedValueOnce(new Error("postgres down"))
     const plans = createPlanStore(lookup, { now: () => now, ttlMs: 100 })
 
-    expect(await plans.find("project-a")).toEqual(snapshot())
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(1)
     now += 100
     await expect(plans.find("project-a")).rejects.toMatchObject({
       code: "lookup_failed",
@@ -131,7 +150,16 @@ describe("createPlanStore", () => {
           { now: () => now },
         )
 
-        expect(await plans.find(project.id)).toBeNull()
+        expect((await plans.find(project.id))("unknown", {}).mode).toBe("allow")
+        await temp!.db
+          .updateTable("projects")
+          .set({ unplanned_mode: "quarantine" })
+          .where("id", "=", project.id)
+          .execute()
+        now += 60_000
+        expect((await plans.find(project.id))("unknown", {}).mode).toBe(
+          "quarantine",
+        )
 
         const plan = await temp!.db
           .insertInto("tracking_plans")
@@ -153,7 +181,7 @@ describe("createPlanStore", () => {
                 version: 1,
                 published_at: "2026-06-15T12:00:00.000Z",
                 published_by: "maintainer",
-                events: [],
+                events: snapshot().events,
               },
             })
             .execute()
@@ -165,7 +193,9 @@ describe("createPlanStore", () => {
         })
 
         now += 60_000
-        expect(await plans.find(project.id)).toMatchObject({ version: 1 })
+        expect(
+          (await plans.find(project.id))("checkout_completed", {}),
+        ).toMatchObject({ version: 1 })
 
         await temp!.db.transaction().execute(async (trx) => {
           await trx
@@ -178,7 +208,7 @@ describe("createPlanStore", () => {
                 version: 2,
                 published_at: "2026-06-15T12:01:00.000Z",
                 published_by: "maintainer",
-                events: [],
+                events: snapshot().events,
               },
             })
             .execute()
@@ -189,9 +219,13 @@ describe("createPlanStore", () => {
             .execute()
         })
 
-        expect(await plans.find(project.id)).toMatchObject({ version: 1 })
+        expect(
+          (await plans.find(project.id))("checkout_completed", {}),
+        ).toMatchObject({ version: 1 })
         now += 60_000
-        expect(await plans.find(project.id)).toMatchObject({ version: 2 })
+        expect(
+          (await plans.find(project.id))("checkout_completed", {}),
+        ).toMatchObject({ version: 2 })
       })
     },
   )
@@ -249,7 +283,7 @@ describe("createPlanStore", () => {
     const lookup = vi
       .fn()
       .mockRejectedValueOnce(new Error("postgres down"))
-      .mockResolvedValueOnce(snapshot())
+      .mockResolvedValueOnce(policy())
     const plans = createPlanStore(lookup, {
       now: () => now,
       negativeTtlMs: 100,
@@ -259,12 +293,18 @@ describe("createPlanStore", () => {
       PlanLookupError,
     )
     now += 100
-    expect(await plans.find("project-a")).toEqual(snapshot())
+    expect(
+      (await plans.find("project-a"))("checkout_completed", {}).version,
+    ).toBe(1)
     expect(lookup).toHaveBeenCalledTimes(2)
   })
 
-  it("rejects malformed snapshots per project", async () => {
-    const lookup = vi.fn(async () => ({ version: "bad" }))
+  it.each([
+    null,
+    { settings: { unplanned_mode: "bad" }, snapshot: null },
+    { ...policy(), snapshot: { version: "bad" } },
+  ])("rejects malformed policies %j", async (raw) => {
+    const lookup = vi.fn(async () => raw)
     const plans = createPlanStore(lookup)
 
     await expect(plans.find("project-a")).rejects.toMatchObject({
@@ -282,7 +322,10 @@ describe("createPlanStore", () => {
         description: "x".repeat(200),
       },
     ]
-    const plans = createPlanStore(async () => large, { maxBytes: 100 })
+    const plans = createPlanStore(
+      async () => ({ ...policy(), snapshot: large }),
+      { maxBytes: 100 },
+    )
 
     await expect(plans.find("project-a")).rejects.toMatchObject({
       code: "oversized_snapshot",
@@ -290,21 +333,22 @@ describe("createPlanStore", () => {
   })
 
   it("evicts fitting entries when the aggregate byte budget is exceeded", async () => {
-    const plans = createPlanStore(
-      async (projectId) => snapshot(projectId === "a" ? 1 : 2),
-      { maxBytes: 500 },
+    const lookup = vi.fn(async (projectId: string) =>
+      policy(projectId === "a" ? 1 : 2),
     )
+    const plans = createPlanStore(lookup, { maxBytes: 500 })
 
     await plans.find("a")
     await plans.find("b")
     await plans.find("c")
-    expect(await plans.find("a")).toMatchObject({ version: 1 })
+    expect((await plans.find("a"))("checkout_completed", {})).toMatchObject({
+      version: 1,
+    })
+    expect(lookup).toHaveBeenCalledTimes(4)
   })
 
   it("evicts the oldest entry at the entry limit", async () => {
-    const lookup = vi.fn(async (projectId: string) =>
-      snapshot(projectId.length),
-    )
+    const lookup = vi.fn(async (projectId: string) => policy(projectId.length))
     const plans = createPlanStore(lookup, { maxEntries: 2 })
 
     await plans.find("a")

@@ -7,6 +7,7 @@ import * as trackingPlans from "./0004-tracking-plans"
 import * as reporting from "./0005-reporting"
 import * as audit from "./0006-audit"
 import * as plugins from "./0007-plugins"
+import * as unplannedMode from "./0008-unplanned-mode"
 
 // Names sort in application order. A migration is never renamed or reordered once
 // released; see docs/policy/migrations.md.
@@ -18,6 +19,7 @@ const migrations: Record<string, Migration> = {
   "0005-reporting": reporting,
   "0006-audit": audit,
   "0007-plugins": plugins,
+  "0008-unplanned-mode": unplannedMode,
 }
 
 export const migrationProvider: MigrationProvider = {
