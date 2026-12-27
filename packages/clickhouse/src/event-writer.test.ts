@@ -16,6 +16,7 @@ import type { StoredEvent } from "@baliset/schema"
 
 import { createClickHouse } from "./client"
 import { createEventWriter, EventWriteError, toRow } from "./event-writer"
+import { readObserved, readViolations } from "./plan-metadata"
 import { count, queryRows } from "./test-utils"
 import { type TempDatabase, withTempDatabase } from "./testing"
 
@@ -106,6 +107,34 @@ describe("event writer (stubbed client)", () => {
   const error = (code: string, message: string) =>
     new ClickHouseError({ code, message, type: "X" })
   const data = (message: string) => error("117", message)
+  it("fails the write on metadata refusals without quoting the stored event", async () => {
+    const { writer, insert } = stub(undefined, data(MARKER))
+    const thrown = await failure(
+      writer.write([stored(1)], { quarantined: [], violations: [] }),
+    )
+    expect(thrown.code).toBe("117")
+    expect(thrown.message).not.toContain(MARKER)
+    expect(insert).toHaveBeenCalledTimes(2)
+  })
+
+  it("isolates held refusals on the same deadline", async () => {
+    const refused = data("(at row 1)")
+    const { insert, writer } = stub(undefined, refused, refused, refused)
+    expect(
+      await writer.write([stored(1)], {
+        quarantined: [{ event: stored(2), rules: ["unplanned_event"] }],
+        violations: [],
+      }),
+    ).toEqual([1])
+    expect(insert.mock.calls.map(([p]) => p.table)).toEqual([
+      "events",
+      "quarantined_events",
+      "quarantined_events",
+      "quarantined_events",
+      "observed_events",
+    ])
+    expect(new Set(insert.mock.calls.map(([p]) => p.abort_signal)).size).toBe(1)
+  })
 
   it("does not insert when there are no events", async () => {
     const { insert, writer } = stub()
@@ -249,6 +278,121 @@ describe.skipIf(!adminUrl)("event writer (ClickHouse)", () => {
     return row
   }
 
+  it("keeps held retries out of events and identity while counting attempts", async () => {
+    const event = {
+      ...stored(45, { empty: {}, unknown: null }),
+      anonymous_id: "anon",
+      plan_version: 3,
+      received_at: new Date().toISOString(),
+    }
+    const violation = {
+      project_id: event.project_id,
+      event_name: event.event_name,
+      plan_version: 3,
+      rule: "wrong_type" as const,
+      count: 1,
+      day: event.received_at.slice(0, 10),
+    }
+    const writer = createEventWriter(client)
+    for (let i = 0; i < 2; i++) {
+      expect(
+        await writer.write([], {
+          quarantined: [{ event, rules: ["wrong_type"] }],
+          violations: [violation],
+        }),
+      ).toEqual([])
+    }
+    expect(await count(client, "events")).toBe(0)
+    expect(await count(client, "identity_links")).toBe(0)
+    expect(
+      await queryRows(
+        client,
+        "SELECT plan_version,payload,rules FROM quarantined_events FINAL WHERE received_at > now64(3) - INTERVAL 30 DAY",
+      ),
+    ).toEqual([
+      {
+        plan_version: 3,
+        payload: JSON.stringify(event),
+        rules: ["wrong_type"],
+      },
+    ])
+    expect(
+      await readViolations(client, event.project_id, violation.day),
+    ).toEqual([{ ...violation, count: 2 }])
+    const expired = {
+      ...event,
+      event_id: eventId(46),
+      received_at: "2020-01-01T00:00:00.000Z",
+    }
+    await writer.write([], {
+      quarantined: [{ event: expired, rules: ["wrong_type"] }],
+      violations: [],
+    })
+    await client.command({
+      query:
+        "ALTER TABLE quarantined_events MATERIALIZE TTL SETTINGS mutations_sync=1",
+    })
+    expect(await count(client, "quarantined_events FINAL")).toBe(1)
+  }, 15000)
+
+  it("projects only stored unplanned names and latest non-null top-level types", async () => {
+    const writer = createEventWriter(client)
+    const empty = stored(1)
+    const first = stored(2, {
+      x: 1,
+      flag: true,
+      n: 1.5,
+      date: "2025-01-01T00:00:00Z",
+      list: [],
+      obj: { nested: "secret" },
+      i: 4,
+    })
+    const last = {
+      ...stored(3, { x: null }),
+      received_at: "2026-12-10T11:00:00.000Z",
+    }
+    const middle = {
+      ...stored(4, { x: "secret" }),
+      received_at: "2026-12-10T10:30:00.000Z",
+    }
+    const plan = { quarantined: [], violations: [] }
+    expect(
+      await writer.write(
+        [
+          middle,
+          { ...refused(5), event_name: "bad" },
+          { ...empty, event_name: "empty" },
+          { ...stored(6), plan_version: 2, event_name: "planned" },
+        ],
+        plan,
+      ),
+    ).toEqual([1])
+    await writer.write([last, first], plan)
+    expect(await readObserved(client, empty.project_id)).toEqual([
+      {
+        project_id: empty.project_id,
+        event_name: "empty",
+        first_seen: empty.received_at,
+        last_seen: empty.received_at,
+        properties: {},
+      },
+      {
+        project_id: first.project_id,
+        event_name: first.event_name,
+        first_seen: first.received_at,
+        last_seen: last.received_at,
+        properties: {
+          x: "string",
+          flag: "boolean",
+          n: "number",
+          date: "datetime",
+          list: "array",
+          obj: "object",
+          i: "integer",
+        },
+      },
+    ])
+  }, 15000)
   it("stores every column", async () => {
     const event: StoredEvent = {
       ...stored(1),

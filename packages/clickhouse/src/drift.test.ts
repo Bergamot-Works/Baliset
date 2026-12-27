@@ -190,6 +190,23 @@ describe.skipIf(!adminUrl)("StoredEvent and events table drift", () => {
     await temp?.dispose()
   })
 
+  it("uses the events dedupe key for held payloads and rollup dimensions for counts", async () => {
+    const rows = await queryRows<{ name: string; sorting_key: string }>(
+      temp.client,
+      "SELECT name,sorting_key FROM system.tables WHERE database=currentDatabase() AND name IN ('events','quarantined_events','violations','observed_events')",
+    )
+    const keys = Object.fromEntries(
+      rows.map(({ name, sorting_key }) => [name, sorting_key]),
+    )
+    expect(keys["quarantined_events"]).toBe(keys["events"])
+    expect(keys["violations"]).toBe(
+      "project_id, day, event_name, plan_version, rule",
+    )
+    expect(keys["observed_events"]).toBe(
+      "project_id, event_name, property_name",
+    )
+  })
+
   it("has no drift", async () => {
     const columns = await queryRows<ColumnRow>(
       temp.client,
