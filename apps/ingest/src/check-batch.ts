@@ -1,6 +1,13 @@
-import { EventInput, type StoredEvent } from "@baliset/schema"
+import {
+  EventInput,
+  type PlanMatcher,
+  type StoredEvent,
+  type ViolationRollup,
+  type ViolationRule,
+} from "@baliset/schema"
 
 type RejectionCode =
+  | ViolationRule
   | "event_too_large"
   | "invalid_event"
   | "timestamp_out_of_range"
@@ -14,13 +21,6 @@ export interface Rejection {
   code: RejectionCode
   /** A top-level envelope field of our schema, never anything a client sent. */
   field?: string
-}
-
-interface CheckedBatch {
-  events: StoredEvent[]
-  /** `indexes[i]` is the position of `events[i]` in the batch. */
-  indexes: number[]
-  rejected: Rejection[]
 }
 
 const HOUR_MS = 3_600_000
@@ -100,31 +100,77 @@ function checkEvent(
 export function checkBatch(
   inputs: readonly unknown[],
   {
+    match,
     receivedAt,
     projectId,
     environment,
   }: {
+    match: PlanMatcher
     receivedAt: Date
     projectId: string
     environment: string
   },
-): CheckedBatch {
-  const batch: CheckedBatch = { events: [], indexes: [], rejected: [] }
+) {
+  const events: StoredEvent[] = []
+  const indexes: number[] = []
+  const rejected: Rejection[] = []
+  const quarantined: { event: StoredEvent; rules: ViolationRule[] }[] = []
+  const heldIndexes: number[] = []
+  const counts = new Map<string, ViolationRollup>()
   const received_at = receivedAt.toISOString()
   inputs.forEach((input, index) => {
     const checked = checkEvent(input, receivedAt.getTime())
     if ("code" in checked) {
-      batch.rejected.push({ index, ...checked })
+      rejected.push({ index, ...checked })
       return
     }
-    batch.events.push({
+    const { event_name, properties } = checked
+    const { version, mode, rules } = match(event_name, properties)
+    // Project, receipt day and the version for a given name are fixed per batch.
+    for (const rule of rules) {
+      const key = `${rule}:${event_name}`
+      const prior = counts.get(key)
+      if (prior) prior.count++
+      else
+        counts.set(key, {
+          project_id: projectId,
+          day: received_at.slice(0, 10),
+          event_name,
+          plan_version: version,
+          rule,
+          count: 1,
+        })
+    }
+    const first = rules[0]
+    if (first && mode === "reject") {
+      rejected.push({
+        index,
+        code: first,
+        field: first === "unplanned_event" ? "event_name" : "properties",
+      })
+      return
+    }
+    const event = {
       ...checked,
       project_id: projectId,
       environment,
       received_at,
-      plan_version: null,
-    })
-    batch.indexes.push(index)
+      plan_version: version,
+    }
+    if (first && mode === "quarantine") {
+      quarantined.push({ event, rules })
+      heldIndexes.push(index)
+    } else {
+      events.push(event)
+      indexes.push(index)
+    }
   })
-  return batch
+  // Writer refusals address the concatenation of both groups.
+  return {
+    events,
+    indexes: indexes.concat(heldIndexes),
+    rejected,
+    heldIndexes,
+    metadata: { quarantined, violations: [...counts.values()] },
+  }
 }

@@ -142,7 +142,7 @@ const BODY_BYTES = "bodyBytes"
 interface BatchRouteOptions {
   keys: KeyStore
   /** Resolves the project plan once for each request. */
-  plans?: PlanStore
+  plans: PlanStore
   /** Bytes of request bodies that are checked or written at once. */
   maxBytesInProgress?: number
   /** Whether the stores can take events. Until then, every batch gets 503. */
@@ -227,8 +227,6 @@ export async function batchRoute(
   }
 
   async function checkPlan(request: FastifyRequest) {
-    if (!plans) return null
-
     const { projectId } = request.getDecorator<KeyAccess>(ACCESS)
     return plans.find(projectId).catch(unavailable)
   }
@@ -302,17 +300,23 @@ export async function batchRoute(
       await requireAccess(request)
       await checkReady()
 
-      await checkPlan(request)
-      const { events, indexes, rejected } = checkBatch(inputs, {
-        ...request.getDecorator<KeyAccess>(ACCESS),
-        receivedAt,
-      })
+      const match = await checkPlan(request)
+      const { events, indexes, rejected, metadata, heldIndexes } = checkBatch(
+        inputs,
+        {
+          match,
+          ...request.getDecorator<KeyAccess>(ACCESS),
+          receivedAt,
+        },
+      )
 
-      const refused = await writer.write(events).catch((error: unknown) => {
-        // Anything else is a bug.
-        if (error instanceof EventWriteError) return unavailable(error)
-        throw error
-      })
+      const refused = await writer
+        .write(events, metadata)
+        .catch((error: unknown) => {
+          // Anything else is a bug.
+          if (error instanceof EventWriteError) return unavailable(error)
+          throw error
+        })
       const unstorable = refused.map((position) => indexes[position]!)
 
       if (unstorable.length > 0) {
@@ -320,10 +324,15 @@ export async function batchRoute(
         request.log.error({ indexes: unstorable }, "ClickHouse refused events")
       }
 
+      const refusedIndexes = new Set(unstorable)
+      const quarantined = heldIndexes.filter(
+        (index) => !refusedIndexes.has(index),
+      )
       reply.type(`${MEDIA_TYPE}; charset=utf-8`)
 
       return {
-        accepted: events.length - unstorable.length,
+        accepted: indexes.length - unstorable.length,
+        ...(quarantined.length && { quarantined }),
         rejected: [
           ...rejected,
           ...unstorable.map((index): Rejection => ({

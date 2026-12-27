@@ -72,6 +72,46 @@ describe.skipIf(!hasStores)("from a new key to stored events", () => {
     ])
     key = createKeyWithCli(postgres.url)
 
+    const project = await postgres.db
+      .selectFrom("projects")
+      .select(["id", "organization_id"])
+      .where("slug", "=", "shop")
+      .executeTakeFirstOrThrow()
+    await postgres.db.transaction().execute(async (trx) => {
+      const { organization_id } = project
+      const plan = await trx
+        .insertInto("tracking_plans")
+        .values({ project_id: project.id, organization_id })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+      await trx
+        .insertInto("tracking_plan_versions")
+        .values({
+          organization_id,
+          plan_id: plan.id,
+          version: 1,
+          snapshot: {
+            version: 1,
+            published_at: "2026-06-15T12:00:00Z",
+            published_by: "owner",
+            events: ["reject", "warn", "quarantine"].map((mode) => ({
+              name: mode,
+              mode,
+              properties: [{ name: "plan", type: "string", required: true }],
+            })),
+          },
+        })
+        .execute()
+      await trx
+        .updateTable("tracking_plans")
+        .set({ current_version: 1 })
+        .where("id", "=", plan.id)
+        .execute()
+    })
+    await clickhouse.client.command({
+      query: `SYSTEM STOP MERGES ${clickhouse.database}.violations`,
+    })
+
     const port = await freePort()
 
     url = `http://127.0.0.1:${port}/events`
@@ -122,6 +162,78 @@ describe.skipIf(!hasStores)("from a new key to stored events", () => {
 
     return rows.sort((a, b) => a.event_id!.localeCompare(b.event_id!))
   }
+
+  it("isolates held and rejected events and counts retries before merges", async () => {
+    const body = JSON.stringify({
+      events: [
+        event("policy", { event_name: "reject" }),
+        ...["reject", "warn", "quarantine"].map((event_name) =>
+          event("policy", {
+            event_name,
+            properties: {},
+            anonymous_id: event_name,
+          }),
+        ),
+        event("policy", { event_name: "new" }),
+      ],
+    })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await send(body)
+      expect(await response.json()).toEqual({
+        accepted: 4,
+        rejected: [{ index: 1, code: "missing_required", field: "properties" }],
+        quarantined: [3],
+      })
+    }
+    async function rows(query: string) {
+      const result = await clickhouse.client.query({
+        query,
+        format: "JSONEachRow",
+      })
+      return result.json()
+    }
+    expect(
+      await rows(
+        "SELECT event_name,plan_version FROM events FINAL WHERE distinct_id='policy' ORDER BY event_name",
+      ),
+    ).toEqual([
+      { event_name: "new", plan_version: 0 },
+      { event_name: "reject", plan_version: 1 },
+      { event_name: "warn", plan_version: 1 },
+    ])
+    expect(
+      await rows(
+        "SELECT DISTINCT anonymous_id FROM identity_links WHERE distinct_id='policy'",
+      ),
+    ).toEqual([{ anonymous_id: "warn" }])
+    expect(
+      await rows(
+        "SELECT event_name,plan_version,rules FROM quarantined_events FINAL WHERE received_at > now64(3) - INTERVAL 30 DAY",
+      ),
+    ).toEqual([
+      {
+        event_name: "quarantine",
+        plan_version: 1,
+        rules: ["missing_required"],
+      },
+    ])
+    expect(
+      await rows(
+        "SELECT DISTINCT event_name FROM observed_events WHERE event_name != 'checkout_started'",
+      ),
+    ).toEqual([{ event_name: "new" }])
+    expect(await rows("SELECT * FROM violations")).toHaveLength(6)
+    expect(
+      await rows(
+        "SELECT event_name,toUInt32(sum(count)) AS total FROM violations WHERE rule='missing_required' AND plan_version=1 GROUP BY event_name ORDER BY event_name",
+      ),
+    ).toEqual(
+      ["quarantine", "reject", "warn"].map((event_name) => ({
+        event_name,
+        total: 2,
+      })),
+    )
+  }, 30000)
 
   it("stores the good events of a mixed batch and lists the others", async () => {
     const events = [

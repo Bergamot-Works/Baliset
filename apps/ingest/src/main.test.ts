@@ -119,12 +119,15 @@ describe("main", () => {
     "answers a batch whose insert is under way, then exits 0",
     async () => {
       const postgres = await withTempDatabase()
+      let inserts = 0
       let finishInsert = () => {}
       let inserting = () => {}
       const insertStarted = new Promise<void>(
         (resolve) => (inserting = resolve),
       )
       const clickhouse = await stubClickHouse((_request, response) => {
+        // Discovery follows the event insert during shutdown.
+        if (++inserts > 1) return response.end()
         finishInsert = () => response.end()
         inserting()
       })
@@ -179,6 +182,7 @@ describe("main", () => {
         finishInsert()
 
         const response = await answer
+        expect(inserts).toBe(2)
 
         expect(await response.json()).toEqual({ accepted: 1, rejected: [] })
         expect(await service.exited).toBe(0)

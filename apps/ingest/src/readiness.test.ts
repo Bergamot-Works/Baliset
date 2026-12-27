@@ -239,7 +239,9 @@ describe.skipIf(!process.env["DATABASE_URL"])("GET /ready under load", () => {
     const postgres = await withTempPostgres()
     const held: ServerResponse[] = []
     const clickhouse = await stubClickHouse((_request, response) => {
-      held.push(response)
+      if (held.length === 100)
+        response.end() // subsequent discovery inserts
+      else held.push(response)
     })
     const app = buildApp(
       loadConfig({
@@ -344,6 +346,21 @@ describe.skipIf(!hasStores)("readiness with real stores", () => {
     await migrateToLatest(postgres.db)
     expect((await ready(service)).statusCode).toBe(503)
   }, 60_000)
+
+  it.each(["quarantined_events", "observed_events", "violations"])(
+    "closes readiness when %s is missing",
+    async (table) => {
+      const service = await start()
+      const key = await createKey()
+      expect((await ready(service)).statusCode).toBe(200)
+      await clickhouse.client.command({
+        query: `RENAME TABLE ${table} TO unavailable`,
+      })
+      expect((await ready(service)).statusCode).toBe(503)
+      expect((await batch(service, key)).statusCode).toBe(503)
+    },
+    60000,
+  )
 
   it.each(["postgres", "clickhouse"])(
     "takes batches only while the last %s migration is applied",

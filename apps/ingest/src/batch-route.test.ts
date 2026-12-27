@@ -123,7 +123,7 @@ describe("POST /events with stubbed stores", () => {
     ready.mockReset().mockResolvedValue(true)
   })
 
-  it("looks up a plan once without assigning a version before validation", async () => {
+  it("looks up a plan once and stamps a valid match", async () => {
     findPlan.mockResolvedValue(compilePlan({ unplanned_mode: "allow" }, plan))
 
     const response = await app.inject(post(key, { events: [event()] }))
@@ -131,8 +131,94 @@ describe("POST /events with stubbed stores", () => {
     expect(response.statusCode).toBe(200)
     expect(findPlan).toHaveBeenCalledTimes(1)
     expect(findPlan).toHaveBeenCalledWith(access.projectId)
-    expect(write).toHaveBeenCalledWith([
-      expect.objectContaining({ plan_version: null }),
+    expect(write.mock.calls[0]![0][0]?.plan_version).toBe(3)
+  })
+
+  it.each(["reject", "quarantine"] as const)(
+    "applies %s without a snapshot",
+    async (mode) => {
+      findPlan.mockResolvedValue(compilePlan({ unplanned_mode: mode }, null))
+      const response = await app.inject(
+        post(key, { events: [event(), event()] }),
+      )
+      expect(response.json()).toEqual(
+        mode === "reject"
+          ? {
+              accepted: 0,
+              rejected: [0, 1].map((index) => ({
+                index,
+                code: "unplanned_event",
+                field: "event_name",
+              })),
+            }
+          : { accepted: 2, rejected: [], quarantined: [0, 1] },
+      )
+      const [normal, metadata] = write.mock.calls[0]!
+      expect(normal).toEqual([])
+      expect(metadata?.violations).toEqual([
+        {
+          project_id: access.projectId,
+          event_name: "checkout_started",
+          day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+          rule: "unplanned_event",
+          plan_version: null,
+          count: 2,
+        },
+      ])
+    },
+  )
+
+  it("maps both refusal lists and counts all broken rules after envelope checks", async () => {
+    findPlan.mockResolvedValue(
+      compilePlan(
+        { unplanned_mode: "quarantine" },
+        {
+          ...plan,
+          events: [
+            {
+              name: MARKER,
+              mode: "reject",
+              properties: [
+                { name: "needed", type: "boolean", required: true },
+                { name: "plan", type: "integer", required: true },
+              ],
+            },
+            ...plan.events,
+          ],
+        },
+      ),
+    )
+    write.mockResolvedValue([0, 2])
+    const response = await app.inject(
+      post(key, {
+        events: [
+          event({ event_name: "held" }),
+          event({ event_name: MARKER, user_properties: { needed: true } }),
+          event({ event_name: MARKER, timestamp: "invalid" }),
+          event(),
+          event({ event_name: "held" }),
+        ],
+      }),
+    )
+    expect(response.json()).toEqual({
+      accepted: 1,
+      quarantined: [0],
+      rejected: [
+        { index: 1, code: "missing_required", field: "properties" },
+        { index: 2, code: "invalid_event", field: "timestamp" },
+        { index: 3, code: "unstorable_event" },
+        { index: 4, code: "unstorable_event" },
+      ],
+    })
+    expect(
+      write.mock.calls[0]![1]?.violations.map(({ rule, count }) => [
+        rule,
+        count,
+      ]),
+    ).toEqual([
+      ["unplanned_event", 2],
+      ["missing_required", 1],
+      ["wrong_type", 1],
     ])
   })
 
@@ -226,6 +312,7 @@ describe("POST /events with stubbed stores", () => {
 
     await logged.register(batchRoute, {
       keys: { find },
+      plans: { find: findPlan },
       prefix: "/events",
       ready,
       writer: { write },
@@ -384,6 +471,7 @@ describe("POST /events with stubbed stores", () => {
     const most = await app.inject(post(key, { events: events.slice(1) }))
 
     expect(most.statusCode).toBe(200)
+    expect(findPlan).toHaveBeenCalledTimes(1)
     expect(most.json()).toEqual({ accepted: 500, rejected: [] })
 
     const over = await app.inject(post(key, { events }))
@@ -658,6 +746,7 @@ describe("POST /events with stubbed stores", () => {
 
       await server.register(batchRoute, {
         keys: { find },
+        plans: { find: findPlan },
         maxBytesInProgress,
         prefix: "/events",
         ready,
@@ -890,6 +979,7 @@ describe("POST /events with stubbed stores", () => {
 
     await server.register(batchRoute, {
       keys: { find },
+      plans: { find: findPlan },
       prefix: "/events",
       ready,
       writer: { write },
@@ -1211,6 +1301,7 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
       const output = service.output().split("\n").slice(seen).join("\n")
 
       expect(response.status).toBe(503)
+      expect(response.headers.get("retry-after")).toBe("5")
       expect(JSON.parse(text)).toEqual(unavailable)
       expect(service.output()).not.toContain(MARKER)
       expect(service.output()).not.toContain(key)
@@ -1221,6 +1312,34 @@ describe.skipIf(!hasStores)("the output of a failed batch", () => {
       service.child.kill("SIGKILL")
     }
   }
+
+  it("returns a sanitized 503 when discovery fails after storing an event", async () => {
+    const postgres = await withTempPostgres()
+    const clickhouse = await withTempClickHouse()
+    try {
+      const { key } = await createApiKey(postgres.db, {
+        project: "shop",
+        environment: "production",
+        name: "test",
+      })
+      await failingBatch(
+        { DATABASE_URL: postgres.url, CLICKHOUSE_URL: clickhouse.url },
+        key,
+        () =>
+          clickhouse.client.command({
+            query: "RENAME TABLE observed_events TO unavailable",
+          }),
+      )
+      const result = await clickhouse.client.query({
+        query: "SELECT event_name FROM events FINAL",
+        format: "JSONEachRow",
+      })
+      expect(await result.json()).toEqual([{ event_name: MARKER }])
+    } finally {
+      await postgres.dispose()
+      await clickhouse.dispose()
+    }
+  }, 60000)
 
   it("holds a code, but no event data or key, when the insert fails", async () => {
     const postgres = await withTempPostgres()

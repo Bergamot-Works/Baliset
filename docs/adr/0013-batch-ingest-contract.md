@@ -42,7 +42,7 @@ Ingest resolves a project's current published plan once per batch, after the API
 is authenticated and before the event batch is checked. Only a cold or expired cache
 entry queries Postgres, and never once per event.
 
-The plan cache keeps at most 10,000 projects and 64 MiB of serialized snapshots.
+The plan cache keeps at most 10,000 projects and 64 MiB of serialized settings and snapshots.
 A successful entry expires after 60 seconds, counted from the start of its lookup,
 so a newly published plan applies within 60 seconds. A cold miss or expired entry
 requires a successful Postgres lookup; ingest does not serve an expired plan during
@@ -50,14 +50,31 @@ a Postgres outage. Failed lookups are cooled down for 5 seconds per project to a
 repeated database attempts. Concurrent requests for the same project share one
 lookup.
 
-Malformed database snapshots and snapshots larger than the cache budget are
-project-level lookup failures. They produce 503 with `Retry-After: 5`, without
-including snapshot contents in logs or responses. A project with no published plan
-is cached as no plan. The cache loads the snapshot but does not validate events or
-assign a `plan_version`: events are still stored as unplanned, with `plan_version`
-null, until validation uses the snapshot. The project setting `unplanned_mode`
-(ADR-0002) has no storage yet, so the cache does not hold it; reading it is
-deferred until that storage exists.
+Postgres supplies the project setting and optional snapshot together.
+Missing projects, broken publication pointers, malformed data and oversized
+entries give 503 before writes, with `Retry-After: 5` and no policy contents
+in the logs or response. The cache compiles each policy once.
+
+After envelope, safety and time checks, match names and top-level `properties`
+keys literally. Ignore extra properties and absent optional keys. Stamp matches
+with the snapshot version even on violations. Valid events always reach reports.
+On violation, `warn` keeps the event in reports, `reject` discards it and
+`quarantine` holds it separately. Unmatched names have a null version (0 in
+ClickHouse). Even without a publication, project `unplanned_mode` applies.
+The default `allow` records observations without a violation. Strict settings
+reject or hold every unknown name.
+
+Count each distinct broken rule once per event per attempt, including warnings.
+Group by project, UTC receipt day, name, version and rule, using `sum(count)`
+even before parts merge. For a rejection return only the first applicable rule
+in the following order. The field is `event_name` for the first and `properties`
+for the others.
+
+- `unplanned_event` — use a published event name or publish its definition.
+- `missing_required` — supply all required keys.
+- `wrong_type` — use the declared type without coercion. Omit optional keys
+  instead of sending null. Use UTC ISO datetimes and arrays of the declared scalar type.
+- `invalid_enum` — send an exact allowed string.
 
 ### Versioning
 
@@ -76,6 +93,11 @@ The path names the resource and carries no version. The version of the contract 
   "rejected": [{ "index": 1, "code": "invalid_event", "field": "timestamp" }]
 }
 ```
+
+Version 1 counts held events in `accepted`. The optional `quarantined` array
+lists their zero-based indexes in ascending order and is omitted when empty.
+Strict response parsers should accept this field and the additional rejection
+codes before enforcement is enabled. Accepted plus rejected equals batch size.
 
 `rejected` is ordered by `index`, the position of the event in the request. `field` is optional and only ever a top-level envelope field of our schema. Client keys and values are never echoed.
 
@@ -115,11 +137,78 @@ An error is a problem details object (RFC 9457): `{ "title": "<status text>", "s
 - `unsafe_number` includes numbers written like `1e300` or `1e400`. The JSON parser has already rounded such numbers, and ClickHouse refuses a whole insert for integers outside 64 bits. SDKs send large ids as strings.
 - A `__proto__` or `constructor.prototype` key rejects only its event. The batch route parses JSON without the framework's prototype-poisoning guard, which would refuse the whole body, and the schema refuses these keys. Other routes keep the guard. A raw body is never merged into another object.
 
+### Enforcement example
+
+Use fresh, migrated disposable stores with a single organization. Run
+`mise run keys:create -- --project shop --environment production` and set
+`KEY` to the printed key. Before starting ingest, publish this test fixture
+with `psql "$DATABASE_URL"`.
+
+```sql
+BEGIN;
+INSERT INTO tracking_plans (organization_id, project_id)
+SELECT organization_id, id FROM projects WHERE slug = 'shop'
+RETURNING id AS plan_id, organization_id \gset
+
+INSERT INTO tracking_plan_versions (organization_id, plan_id, version, snapshot)
+VALUES (:'organization_id', :'plan_id', 1, '{
+  "version":1,"published_at":"2026-06-15T12:00:00Z","published_by":"owner",
+  "events":[
+    {"name":"purchase","mode":"reject","properties":[{"name":"amount","type":"integer","required":true}]},
+    {"name":"preview","mode":"warn","properties":[{"name":"amount","type":"integer","required":true}]},
+    {"name":"refund","mode":"quarantine","properties":[{"name":"amount","type":"integer","required":true}]}
+  ]
+}');
+UPDATE tracking_plans SET current_version = 1 WHERE id = :'plan_id';
+COMMIT;
+```
+
+Run `mise run dev:ingest`. In another shell with the key, send one batch.
+
+```sh
+node --input-type=module <<'JS' | curl -sS http://127.0.0.1:3001/events \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/vnd.baliset.v1+json" --data-binary @-
+const events = ["purchase", "purchase", "preview", "refund"].map((event_name, i) => ({
+  event_id: crypto.randomUUID().replace(/^(.{14})4/, "$17"),
+  timestamp: new Date().toISOString(),
+  distinct_id: "shopper",
+  event_name,
+  properties: i === 0 ? { amount: 5 } : {},
+  context: { sdk: { name: "curl", version: "0" }, platform: "server" }
+}))
+console.log(JSON.stringify({ events }))
+JS
+```
+
+```json
+{
+  "accepted": 3,
+  "rejected": [
+    { "index": 1, "code": "missing_required", "field": "properties" }
+  ],
+  "quarantined": [3]
+}
+```
+
+Index 2 reaches reports with a warning. Drop the entire batch on 200.
+Supply an integer amount on future sends. On 503 wait five seconds and
+resend the original body unchanged, preserving IDs and timestamps.
+
 ### What accepted means
 
-The event is written to ClickHouse before the answer. JSON values in `properties`, `user_properties` and `context` are stored as the JSON parser reads them: numbers are 64-bit floating point, so long decimals are rounded and tiny ones such as `1e-400` become 0. Keys whose value is `null` or an empty object are dropped by the ClickHouse `JSON` type; array elements and empty arrays are kept. Strings and booleans are not converted to dates or numbers. This was checked against ClickHouse 25.8.
+The event is written to ClickHouse before the answer. Held events retain the
+serialized stored envelope (including nulls and empty objects) and rule codes.
+They feed neither reports nor identity links. Read with `FINAL` and
+`received_at > now64(3) - INTERVAL 30 DAY` since TTL deletion waits for merges.
+Held events can expire without recovery. Release and manual discard are separate work.
 
-A write whose outcome is unknown may already be stored. Resending the unchanged events with a key of the same project and environment dedupes under ADR-0008; until parts merge, both rows exist.
+For normal events, JSON values in `properties`, `user_properties` and `context` are stored as the JSON parser reads them: numbers are 64-bit floating point, so long decimals are rounded and tiny ones such as `1e-400` become 0. Keys whose value is `null` or an empty object are dropped by the ClickHouse `JSON` type; array elements and empty arrays are kept. Strings and booleans are not converted to dates or numbers. This was checked against ClickHouse 25.8.
+
+Writes across tables are not atomic. After a 503 some writes may have succeeded.
+Retries use the current cached policy and can change destination after a policy
+change. With the same project and environment, unchanged events dedupe within
+each destination under ADR-0008. Attempt counts can increase on retry.
 
 ### Time window
 
@@ -142,7 +231,9 @@ For `/events`: any origin, method `POST`, request headers `Accept`, `Authorizati
 
 ### Storage
 
-- One insert per batch, with `async_insert = 1` and `wait_for_async_insert = 1`: ClickHouse groups small inserts into larger parts and the response still waits for the write. No insert is made when every event is rejected.
+- One awaited insert per nonempty group (`async_insert = 1`, `wait_for_async_insert = 1`). Write normal and held events first, then violation counts (even on reject-only batches) and discovery metadata.
+- Discovery records only successfully stored unplanned names, first and last receipt, and latest non-null top-level property types without values. Equal millisecond timestamps use the lexicographically greatest type. Empty bags still register the name.
+- Apply both stores’ migrations and drain older ingest replicas before enabling enforcement.
 - Every insert sets `json_type_escape_dots_in_keys = 1`, so `a.b` and `a: { b }` stay distinct, and sets `input_format_try_infer_dates`, `input_format_try_infer_datetimes`, `input_format_json_read_bools_as_numbers` and `input_format_json_read_bools_as_strings` to 0. A dotted key is stored as the path `a%2Eb`; queries address it that way, and reading the JSON back needs the first setting too.
 - A process checks and writes at most 32 MiB of request bodies at once and answers 503 to more, which bounds what waits in memory behind a slow ClickHouse. A waiting batch takes about five times its body. A batch counts as its body, and as 16 KiB at least, from when the body has arrived and been read, so that slow uploads cannot use up the room, until it is answered.
 - At most 100 requests are open to ClickHouse at once (`max_open_connections` in `CLICKHOUSE_URL` overrides it); further inserts wait, within their deadline.
@@ -150,11 +241,11 @@ For `/events`: any origin, method `POST`, request headers `Accept`, `Authorizati
 
 ### Deadlines and readiness
 
-| Call                                        | Deadline        | On expiry                                                           |
-| ------------------------------------------- | --------------- | ------------------------------------------------------------------- |
-| Postgres connection, and key or plan lookup | 2 seconds each  | 503, nothing written                                                |
-| ClickHouse insert, including the safety net | 6 seconds total | 503; the outcome is unknown, and resending unchanged events dedupes |
-| `GET /ready`, per store                     | 2 seconds       | 503                                                                 |
+| Call                                        | Deadline        | On expiry                                        |
+| ------------------------------------------- | --------------- | ------------------------------------------------ |
+| Postgres connection, and key or plan lookup | 2 seconds each  | 503, nothing written                             |
+| All ClickHouse writes and the safety net    | 6 seconds total | 503, possible partial writes and repeated counts |
+| `GET /ready`, per store                     | 2 seconds       | 503                                              |
 
 `GET /ready` answers 200 only if Postgres and ClickHouse answer and every migration of the running build is applied to both. In ClickHouse the tables and views have to exist too, each of its kind, and `identity_links_mv` has to read `events` and write `identity_links`, since a partial restore can bring back the records without them; its user has to be allowed to see them. It only reads, and asks ClickHouse over a connection of its own so that it does not wait behind inserts.
 
