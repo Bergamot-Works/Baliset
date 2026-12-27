@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
+import { Readable } from "node:stream"
 
 import { type ClickHouseClient, ClickHouseError } from "@clickhouse/client"
 import {
@@ -107,6 +108,26 @@ describe("event writer (stubbed client)", () => {
   const error = (code: string, message: string) =>
     new ClickHouseError({ code, message, type: "X" })
   const data = (message: string) => error("117", message)
+  it("produces observations only as the client reads them", async () => {
+    const { writer, insert } = stub()
+    const read = vi.fn(() => MARKER)
+    const properties = Object.defineProperty({}, "private", {
+      get: read,
+      enumerable: true,
+    })
+    await writer.write([stored(1, properties)], {
+      quarantined: [],
+      violations: [],
+    })
+    const stream = insert.mock.calls[1]?.[0].values
+    expect(stream).toBeInstanceOf(Readable)
+    expect(read).not.toHaveBeenCalled()
+    if (!(stream instanceof Readable)) throw new Error("missing stream")
+    const rows = await stream.toArray()
+    expect(rows).toHaveLength(2)
+    expect(JSON.stringify(rows)).not.toContain(MARKER)
+  })
+
   it("fails the write on metadata refusals without quoting the stored event", async () => {
     const { writer, insert } = stub(undefined, data(MARKER))
     const thrown = await failure(
@@ -393,6 +414,26 @@ describe.skipIf(!adminUrl)("event writer (ClickHouse)", () => {
       },
     ])
   }, 15000)
+  it("streams 500 unplanned events with 100 properties apiece", async () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => ["key" + i, i]),
+    )
+    const events = Array.from({ length: 500 }, (_, i) => ({
+      ...stored(i + 1, properties),
+      event_name: String(i).padEnd(180, "a"),
+    }))
+    expect(Buffer.byteLength(JSON.stringify(events))).toBeLessThan(1048576)
+    expect(
+      await createEventWriter(client).write(events, {
+        quarantined: [],
+        violations: [],
+      }),
+    ).toEqual([])
+    expect(
+      await count(client, "observed_events WHERE length(event_name)=180"),
+    ).toBe(50500)
+  }, 10000)
+
   it("stores every column", async () => {
     const event: StoredEvent = {
       ...stored(1),

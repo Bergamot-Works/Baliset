@@ -1,3 +1,5 @@
+import { Readable } from "node:stream"
+
 import type { ClickHouseClient, ClickHouseSettings } from "@clickhouse/client"
 
 import {
@@ -140,20 +142,21 @@ function observedType(value: unknown): ObservedEvent["properties"][string] {
   return "object"
 }
 
-function observations(event: StoredEvent) {
-  const time = dateTime64(event.received_at)
-  const row = (property_name: string, type: string) => ({
-    project_id: event.project_id,
-    event_name: event.event_name,
-    property_name,
-    first_seen: time,
-    latest: [time, type],
-  })
-  const rows = [row("", "")]
-  for (const [key, value] of Object.entries(event.properties)) {
-    if (value !== null) rows.push(row(key, observedType(value)))
+function* observations(events: StoredEvent[]) {
+  for (const event of events) {
+    const time = dateTime64(event.received_at)
+    const row = (property_name: string, type: string) => ({
+      project_id: event.project_id,
+      event_name: event.event_name,
+      property_name,
+      first_seen: time,
+      latest: [time, type],
+    })
+    yield row("", "")
+    for (const [key, value] of Object.entries(event.properties)) {
+      if (value !== null) yield row(key, observedType(value))
+    }
   }
-  return rows
 }
 
 export function createEventWriter(
@@ -168,7 +171,7 @@ export function createEventWriter(
   // Returns the message of a refusal (code 117), or undefined once stored.
   async function insert(
     table: string,
-    values: object[],
+    values: object[] | Readable,
     settings: ClickHouseSettings,
     signal: AbortSignal,
   ): Promise<string | undefined> {
@@ -275,13 +278,18 @@ export function createEventWriter(
         )
       }
       const excluded = new Set(refused)
-      const observed = events.flatMap((event, index) =>
-        event.plan_version === null && !excluded.has(index)
-          ? observations(event)
-          : [],
+      const observed = events.filter(
+        (event, index) => event.plan_version === null && !excluded.has(index),
       )
+      // A dense batch expands to 50,500 rows repeating the event name.
+      // Let the client pull rows as its request drains instead of joining them.
       if (observed.length)
-        await insert("observed_events", observed, ASYNC, signal)
+        await insert(
+          "observed_events",
+          Readable.from(observations(observed)),
+          ASYNC,
+          signal,
+        )
       return refused.concat(heldRefused.map((index) => events.length + index))
     },
   }

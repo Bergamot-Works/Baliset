@@ -169,8 +169,10 @@ Run `mise run dev:ingest`. In another shell with the key, send one batch.
 node --input-type=module <<'JS' | curl -sS http://127.0.0.1:3001/events \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/vnd.baliset.v1+json" --data-binary @-
+import { randomUUIDv7 } from "node:crypto"
+
 const events = ["purchase", "purchase", "preview", "refund"].map((event_name, i) => ({
-  event_id: crypto.randomUUID().replace(/^(.{14})4/, "$17"),
+  event_id: randomUUIDv7(),
   timestamp: new Date().toISOString(),
   distinct_id: "shopper",
   event_name,
@@ -235,7 +237,7 @@ For `/events`: any origin, method `POST`, request headers `Accept`, `Authorizati
 - Discovery records only successfully stored unplanned names, first and last receipt, and latest non-null top-level property types without values. Equal millisecond timestamps use the lexicographically greatest type. Empty bags still register the name.
 - Apply both stores’ migrations and drain older ingest replicas before enabling enforcement.
 - Every insert sets `json_type_escape_dots_in_keys = 1`, so `a.b` and `a: { b }` stay distinct, and sets `input_format_try_infer_dates`, `input_format_try_infer_datetimes`, `input_format_json_read_bools_as_numbers` and `input_format_json_read_bools_as_strings` to 0. A dotted key is stored as the path `a%2Eb`; queries address it that way, and reading the JSON back needs the first setting too.
-- A process checks and writes at most 32 MiB of request bodies at once and answers 503 to more, which bounds what waits in memory behind a slow ClickHouse. A waiting batch takes about five times its body. A batch counts as its body, and as 16 KiB at least, from when the body has arrived and been read, so that slow uploads cannot use up the room, until it is answered.
+- A process checks and writes at most 32 MiB of request bodies at once and answers 503 to more, which bounds what waits in memory behind a slow ClickHouse. This limit counts request bytes. Heap use also depends on the parsed objects and insert buffers. Discovery streams property rows with backpressure so the writer never assembles the entire expanded insert in memory. A batch counts as its body, and as 16 KiB at least, from when the body has arrived and been read, so that slow uploads cannot use up the room, until it is answered.
 - At most 100 requests are open to ClickHouse at once (`max_open_connections` in `CLICKHOUSE_URL` overrides it); further inserts wait, within their deadline.
 - Safety net: the checks above should keep out every value ClickHouse refuses, and this covers what they miss. On error code 117 the writer repeats the insert synchronously and parsed serially (`async_insert = 0`, `input_format_parallel_parsing = 0`), which names the refused row. It inserts that row on its own and rejects it as `unstorable_event` only if ClickHouse refuses it alone, then repeats with the rest. If no row is named, the named row is stored on its own, or time runs out, the answer is 503. Every other error is answered 503. Logs hold the error code and, for a refused event, its position in the batch.
 
