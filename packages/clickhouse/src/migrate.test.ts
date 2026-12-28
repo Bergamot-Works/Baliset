@@ -103,6 +103,9 @@ describe.skipIf(!adminUrl)("migration runner", () => {
         "identity_links_mv",
         "identity_overrides",
         "identity_mapping",
+        "quarantined_events",
+        "violations",
+        "observed_events",
         "schema_migrations",
         "schema_migrations_lock",
       ]) {

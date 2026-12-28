@@ -88,6 +88,9 @@ describe("readMigrationFiles", () => {
       "0003_identity_links_mv.sql",
       "0004_identity_overrides.sql",
       "0005_identity_mapping_view.sql",
+      "0006_quarantined_events.sql",
+      "0007_violations.sql",
+      "0008_observed_events.sql",
     ])
   })
 })

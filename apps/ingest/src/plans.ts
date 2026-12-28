@@ -1,13 +1,22 @@
+import { z } from "zod"
+
 import {
+  compilePlan,
+  type PlanMatcher,
   PlanSnapshot,
-  type PlanSnapshot as PlanSnapshotData,
+  ProjectSettings,
 } from "@baliset/schema"
 
+const policy = z.strictObject({
+  settings: ProjectSettings,
+  snapshot: PlanSnapshot.nullable(),
+})
+
 export interface PlanStore {
-  find(projectId: string): Promise<PlanSnapshotData | null>
+  find(projectId: string): Promise<PlanMatcher>
 }
 
-type Lookup = (projectId: string) => Promise<unknown | null>
+type Lookup = (projectId: string) => Promise<unknown>
 
 export class PlanLookupError extends Error {
   override name = "PlanLookupError"
@@ -25,7 +34,7 @@ const MAX_ENTRIES = 10_000
 const MAX_BYTES = 64 * 1024 * 1024
 
 interface Entry {
-  value: PlanSnapshotData | null
+  value: PlanMatcher
   since: number
   bytes: number
 }
@@ -51,13 +60,13 @@ function createCache(
       bytes -= entry.bytes
       return undefined
     },
-    set(projectId: string, value: PlanSnapshotData | null, since: number) {
-      const serialized = value === null ? "" : JSON.stringify(value)
-      const entryBytes = Buffer.byteLength(serialized)
+    set(projectId: string, data: z.infer<typeof policy>, since: number) {
+      const entryBytes = Buffer.byteLength(JSON.stringify(data))
       if (entryBytes > maxBytes) {
         throw new PlanLookupError("oversized_snapshot")
       }
 
+      const value = compilePlan(data.settings, data.snapshot)
       const existing = entries.get(projectId)
       if (existing) {
         entries.delete(projectId)
@@ -82,6 +91,7 @@ function createCache(
         entries.delete(oldest)
         bytes -= removed.bytes
       }
+      return value
     },
   }
 }
@@ -105,7 +115,7 @@ export function createPlanStore(
 ): PlanStore {
   const cache = createCache(now, { ttlMs, maxEntries, maxBytes })
   const negative = new Map<string, number>()
-  const pending = new Map<string, Promise<PlanSnapshotData | null>>()
+  const pending = new Map<string, Promise<PlanMatcher>>()
 
   function setNegative(projectId: string) {
     negative.delete(projectId)
@@ -122,31 +132,24 @@ export function createPlanStore(
     }
   }
 
-  async function refresh(projectId: string): Promise<PlanSnapshotData | null> {
+  async function refresh(projectId: string): Promise<PlanMatcher> {
     const since = now()
-    let raw: unknown | null
+    let raw: unknown
     try {
       raw = await lookup(projectId)
     } catch {
       throw new PlanLookupError("lookup_failed")
     }
 
-    if (raw === null) {
-      cache.set(projectId, null, since)
-      return null
-    }
-
-    const parsed = PlanSnapshot.safeParse(raw)
+    const parsed = policy.safeParse(raw)
     if (!parsed.success) throw new PlanLookupError("invalid_snapshot")
 
     try {
-      cache.set(projectId, parsed.data, since)
+      return cache.set(projectId, parsed.data, since)
     } catch (error) {
       if (error instanceof PlanLookupError) throw error
       throw new PlanLookupError("lookup_failed")
     }
-
-    return parsed.data
   }
 
   return {

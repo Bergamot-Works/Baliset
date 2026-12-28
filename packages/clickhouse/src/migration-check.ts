@@ -17,6 +17,9 @@ export function migrationNames(): string[] {
 // their records, which can outlive them in a partial restore.
 const ENGINES = {
   events: "ReplacingMergeTree",
+  quarantined_events: "ReplacingMergeTree",
+  violations: "SummingMergeTree",
+  observed_events: "AggregatingMergeTree",
   identity_links: "AggregatingMergeTree",
   identity_links_mv: "MaterializedView",
   identity_mapping: "View",

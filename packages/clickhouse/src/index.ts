@@ -7,6 +7,7 @@ export {
   createEventWriter,
   EventWriteError,
   type EventWriter,
+  type PlanWrites,
 } from "./event-writer"
 export {
   allMigrationsApplied,

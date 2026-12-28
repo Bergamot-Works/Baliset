@@ -119,6 +119,7 @@ export interface Projects {
   name: string
   organization_id: string
   slug: string
+  unplanned_mode: Generated<string>
 }
 
 export interface RolePermissions {

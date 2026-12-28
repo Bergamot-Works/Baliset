@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { MAX_EVENT_BYTES, StoredEvent } from "@baliset/schema"
+import { compilePlan, MAX_EVENT_BYTES, StoredEvent } from "@baliset/schema"
 
 import { checkBatch } from "./check-batch"
 
 const origin = {
+  match: compilePlan({ unplanned_mode: "allow" }, null),
   receivedAt: new Date("2026-06-15T12:00:00.000Z"),
   projectId: "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
   environment: "production",

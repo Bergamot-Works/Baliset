@@ -1,6 +1,14 @@
+import { Readable } from "node:stream"
+
 import type { ClickHouseClient, ClickHouseSettings } from "@clickhouse/client"
 
-import type { StoredEvent } from "@baliset/schema"
+import {
+  type ObservedEvent,
+  PlanSnapshot,
+  type StoredEvent,
+  type ViolationRollup,
+  type ViolationRule,
+} from "@baliset/schema"
 
 /** One row of the events table (see sql/0001_events.sql), as inserted. */
 export interface EventRow {
@@ -23,13 +31,23 @@ export interface EventRow {
   plan_version: number
 }
 
+export interface PlanWrites {
+  quarantined: readonly {
+    event: StoredEvent
+    rules: readonly ViolationRule[]
+  }[]
+  violations: readonly ViolationRollup[]
+}
+
 export interface EventWriter {
   /**
    * Stores the events and returns the positions of those that ClickHouse
-   * refused, in ascending order. Throws an EventWriteError when the outcome is
-   * unknown: the same events can then be written again, duplicates collapse.
+   * refused, in ascending order across events followed by quarantined.
+   * Passing plan writes enables discovery for unplanned events.
+   * Throws EventWriteError on uncertain outcomes. Retries collapse duplicate
+   * events within each table, but can add to violation counts.
    */
-  write(events: readonly StoredEvent[]): Promise<number[]>
+  write(events: readonly StoredEvent[], plan?: PlanWrites): Promise<number[]>
 }
 
 /**
@@ -112,6 +130,35 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined
 }
 
+function observedType(value: unknown): ObservedEvent["properties"][string] {
+  if (Array.isArray(value)) return "array"
+  if (typeof value === "number")
+    return Number.isInteger(value) ? "integer" : "number"
+  if (typeof value === "boolean") return "boolean"
+  if (typeof value === "string")
+    return PlanSnapshot.shape.published_at.safeParse(value).success
+      ? "datetime"
+      : "string"
+  return "object"
+}
+
+function* observations(events: StoredEvent[]) {
+  for (const event of events) {
+    const time = dateTime64(event.received_at)
+    const row = (property_name: string, type: string) => ({
+      project_id: event.project_id,
+      event_name: event.event_name,
+      property_name,
+      first_seen: time,
+      latest: [time, type],
+    })
+    yield row("", "")
+    for (const [key, value] of Object.entries(event.properties)) {
+      if (value !== null) yield row(key, observedType(value))
+    }
+  }
+}
+
 export function createEventWriter(
   client: ClickHouseClient,
   {
@@ -123,7 +170,8 @@ export function createEventWriter(
 ): EventWriter {
   // Returns the message of a refusal (code 117), or undefined once stored.
   async function insert(
-    values: EventRow[],
+    table: string,
+    values: object[] | Readable,
     settings: ClickHouseSettings,
     signal: AbortSignal,
   ): Promise<string | undefined> {
@@ -131,7 +179,7 @@ export function createEventWriter(
       // The client only listens for a later abort, not for one that happened.
       signal.throwIfAborted()
       await client.insert({
-        table: "events",
+        table,
         values,
         format: "JSONEachRow",
         clickhouse_settings: settings,
@@ -149,44 +197,100 @@ export function createEventWriter(
           : new EventWriteError("Event insert timed out", "DEADLINE_EXCEEDED")
       }
       const code = errorCode(error)
-      if (code === INCORRECT_DATA) return (error as Error).message
+      if (
+        code === INCORRECT_DATA &&
+        (table === "events" || table === "quarantined_events")
+      )
+        return (error as Error).message
       throw new EventWriteError("Event insert failed", code)
     }
   }
 
-  return {
-    async write(events) {
-      if (events.length === 0) return []
-      const signal = AbortSignal.timeout(timeoutMs)
-      const pending = events.map((event, position) => ({
-        position,
-        row: toRow(event),
-      }))
-      const rows = () => pending.map(({ row }) => row)
-      const refused: number[] = []
+  async function settle(table: string, values: object[], signal: AbortSignal) {
+    if (!values.length) return []
+    const pending = values.map((row, position) => ({ row, position }))
+    const rows = () => pending.map(({ row }) => row)
+    const refused: number[] = []
 
-      if ((await insert(rows(), ASYNC, signal)) === undefined) return refused
+    if ((await insert(table, rows(), ASYNC, signal)) === undefined)
+      return refused
 
-      // Each round removes one event, and only after ClickHouse refused it on
-      // its own: the row number alone could come from quoted data.
-      while (pending.length > 0) {
-        const message = await insert(rows(), DIAGNOSTIC, signal)
-        if (message === undefined) break
-        const index = refusedRow(message)
-        const named = index === undefined ? undefined : pending[index]
-        if (
-          !named ||
-          (await insert([named.row], DIAGNOSTIC, signal)) === undefined
-        ) {
-          throw new EventWriteError(
-            "Refused event could not be identified",
-            INCORRECT_DATA,
-          )
-        }
-        pending.splice(pending.indexOf(named), 1)
-        refused.push(named.position)
+    // Each round removes one event, and only after ClickHouse refused it on
+    // its own: the row number alone could come from quoted data.
+    while (pending.length > 0) {
+      const message = await insert(table, rows(), DIAGNOSTIC, signal)
+      if (message === undefined) break
+      const index = refusedRow(message)
+      const named = index === undefined ? undefined : pending[index]
+      if (
+        !named ||
+        (await insert(table, [named.row], DIAGNOSTIC, signal)) === undefined
+      ) {
+        throw new EventWriteError(
+          "Refused event could not be identified",
+          INCORRECT_DATA,
+        )
       }
-      return refused.sort((a, b) => a - b)
+      pending.splice(pending.indexOf(named), 1)
+      refused.push(named.position)
+    }
+    return refused.sort((a, b) => a - b)
+  }
+  return {
+    async write(events, plan) {
+      const signal = AbortSignal.timeout(timeoutMs)
+      const refused = await settle("events", events.map(toRow), signal)
+      if (!plan) return refused
+      const held = plan.quarantined.map(({ event, rules }) => {
+        const {
+          project_id,
+          environment,
+          event_id,
+          event_name,
+          timestamp,
+          received_at,
+          distinct_id,
+          plan_version,
+        } = toRow(event)
+        return {
+          project_id,
+          environment,
+          event_id,
+          event_name,
+          timestamp,
+          received_at,
+          distinct_id,
+          plan_version,
+          payload: JSON.stringify(event),
+          rules,
+        }
+      })
+      const heldRefused = await settle("quarantined_events", held, signal)
+      if (plan.violations.length) {
+        await insert(
+          "violations",
+          plan.violations.map((v) => ({
+            ...v,
+            plan_version: v.plan_version ?? 0,
+          })),
+          ASYNC,
+          signal,
+        )
+      }
+      const excluded = new Set(refused)
+      const observed = events.filter(
+        (event, index) => event.plan_version === null && !excluded.has(index),
+      )
+      // A dense batch expands to 50,500 rows repeating the event name.
+      // Let the client pull rows as its request drains instead of joining them.
+      if (observed.length)
+        await insert(
+          "observed_events",
+          Readable.from(observations(observed)),
+          ASYNC,
+          signal,
+        )
+      return refused.concat(heldRefused.map((index) => events.length + index))
     },
   }
 }
