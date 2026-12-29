@@ -234,6 +234,32 @@ describe("event writer (stubbed client)", () => {
   })
 })
 
+describe("event writer batching settings", () => {
+  it("sends those in the URL, but always waits for the write", async () => {
+    let sent: URLSearchParams | undefined
+    const server = createServer((request, response) => {
+      sent = new URL(request.url!, "http://localhost").searchParams
+      request.resume().on("end", () => response.end())
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const { port } = server.address() as AddressInfo
+    const client = createClickHouse(
+      `http://127.0.0.1:${port}?ch_async_insert_busy_timeout_max_ms=500&ch_async_insert_max_data_size=1000&ch_wait_for_async_insert=0`,
+      { logging: false },
+    )
+    try {
+      await createEventWriter(client).write([stored(1)])
+      expect(sent?.get("async_insert_busy_timeout_max_ms")).toBe("500")
+      expect(sent?.get("async_insert_max_data_size")).toBe("1000")
+      expect(sent?.get("wait_for_async_insert")).toBe("1")
+    } finally {
+      await client.close()
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+})
+
 describe("event writer deadline", () => {
   it("gives up on a server that does not answer", async () => {
     const server = createServer(() => undefined)
